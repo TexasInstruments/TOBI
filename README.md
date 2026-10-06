@@ -83,6 +83,8 @@ or by setting `TOBI_MANIFEST_URL` in the initramfs environment.
 
 The production image does not embed a downloadable-image catalog. If the board cannot reach the hosted catalog, TOBI falls back to local-image flashing only and asks the user to attach FAT32 media with a compatible image file.
 
+Network startup checks that each interface can be brought up and has a usable link before requesting DHCP. Each DHCP attempt has a 30-second deadline, including socket-error loops; an unsuccessful attempt stops before the next interface is tried. DHCP output and interface details are saved in `/run/tobi-network.log` so repeated errors do not flood the serial UI. If networking fails, TOBI still starts for local-image flashing. The log is kept in RAM and is lost on reboot.
+
 When a proxy is needed, TOBI prompts for UTC system time first so TLS validation can succeed even if automatic time sync failed. It then lets the user choose the TI proxy (`http://webproxy.ext.ti.com:80`) or enter a manual proxy URL.
 
 ## License

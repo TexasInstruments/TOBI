@@ -149,17 +149,48 @@ network_has_dns() {
     [ -s /etc/resolv.conf ] && grep -q '^nameserver ' /etc/resolv.conf
 }
 
+network_link_ready() {
+    [ -d "/sys/class/net/$1" ] || return 1
+    link_carrier="/sys/class/net/$1/carrier"
+    [ -e "$link_carrier" ] || return 0
+    [ "$(cat "$link_carrier" 2>/dev/null)" = "1" ]
+}
+
 wait_for_carrier() {
-    iface="$1"
-    carrier="/sys/class/net/$iface/carrier"
-    [ -e "$carrier" ] || return 0
+    wait_iface="$1"
 
     for _ in 1 2 3 4 5 6 7 8; do
-        [ "$(cat "$carrier" 2>/dev/null || echo 1)" = "1" ] && return 0
+        network_link_ready "$wait_iface" && return 0
         sleep 1
     done
 
     return 1
+}
+
+run_dhcp() {
+    dhcp_iface="$1"
+    set -- udhcpc -f -i "$dhcp_iface" -p "/run/udhcpc.$dhcp_iface.pid" -q -n -t 5 -T 3
+    [ -z "$script" ] || set -- "$@" -s "$script"
+
+    # The packet-socket error path in udhcpc can keep reopening a down
+    # interface without exhausting its discover retry count. Keep it in the
+    # foreground so this PID remains ours, and enforce a wall-clock deadline.
+    "$@" </dev/null >>"$network_log" 2>&1 &
+    dhcp_pid="$!"
+    dhcp_elapsed=0
+    while kill -0 "$dhcp_pid" 2>/dev/null; do
+        if ! network_link_ready "$dhcp_iface" || [ "$dhcp_elapsed" -ge 30 ]; then
+            echo "DHCP stopped on $dhcp_iface after $dhcp_elapsed seconds: link unavailable or startup deadline reached." >>"$network_log"
+            kill -TERM "$dhcp_pid" 2>/dev/null || true
+            sleep 1
+            kill -KILL "$dhcp_pid" 2>/dev/null || true
+            wait "$dhcp_pid" 2>/dev/null || true
+            return 1
+        fi
+        sleep 1
+        dhcp_elapsed=$((dhcp_elapsed + 1))
+    done
+    wait "$dhcp_pid"
 }
 
 bring_up_network() {
@@ -171,6 +202,8 @@ bring_up_network() {
 
     ip link set lo up 2>/dev/null || true
     mkdir -p /run
+    network_log="/run/tobi-network.log"
+    : >"$network_log"
 
     # Ethernet on TI boards may appear before PHY link is ready. Retry DHCP
     # across all non-loopback interfaces so the installer is online before a
@@ -180,15 +213,18 @@ bring_up_network() {
             iface="${iface_path##*/}"
             [ "$iface" = "lo" ] && continue
 
-            ip link set "$iface" up 2>/dev/null || true
-            wait_for_carrier "$iface" || continue
+            if ! ip link set "$iface" up >>"$network_log" 2>&1; then
+                echo "Could not bring $iface up; skipping DHCP." >>"$network_log"
+                continue
+            fi
+            if ! wait_for_carrier "$iface"; then
+                echo "No usable link on $iface; skipping DHCP." >>"$network_log"
+                continue
+            fi
 
             echo "Requesting DHCP on $iface..." >/dev/console
-            if [ -n "$script" ]; then
-                udhcpc -i "$iface" -s "$script" -p "/run/udhcpc.$iface.pid" -q -n -t 5 >/dev/console 2>&1 || true
-            else
-                udhcpc -i "$iface" -p "/run/udhcpc.$iface.pid" -q -n -t 5 >/dev/console 2>&1 || true
-            fi
+            ip -details link show dev "$iface" >>"$network_log" 2>&1 || true
+            run_dhcp "$iface" >>"$network_log" 2>&1 || true
 
             if network_has_route && network_has_dns; then
                 echo "Network ready on $iface." >/dev/console
@@ -198,7 +234,7 @@ bring_up_network() {
         sleep 2
     done
 
-    echo "Network not configured; TOBI can still flash local images." >/dev/console
+    echo "Network not configured; TOBI can still flash local images. Details: $network_log" >/dev/console
 }
 
 clock_year() {
