@@ -1,0 +1,93 @@
+#!/bin/sh
+# A client stays alive for the lifetime of each cable connection so BusyBox can
+# retry discovery and renew its lease. The console and portal start independently.
+state=/run/tobi-wired
+hook=/usr/share/tobi/wired-udhcpc
+mkdir -p "$state" || exit 1
+ip link set dev lo up
+clock_pid=
+syncing=
+previous=
+
+link_ready() {
+    [ -d "$1" ] || return 1
+    if IFS= read -r carrier 2>/dev/null <"$1/carrier"; then
+        [ "$carrier" = 1 ]
+    else
+        ip -o link show dev "${1##*/}" | grep -q 'LOWER_UP'
+    fi
+}
+
+stop_client() {
+    IFS= read -r pid <"$state/client.$1" || return
+    kill "$pid" 2>/dev/null || :
+    wait "$pid" 2>/dev/null || :
+    echo "$1: Ethernet link or DHCP client changed; stopped discovery."
+    interface="$1" "$hook" deconfig
+    rm -f "$state/client.$1" "$state/carrier.$1"
+}
+
+check_clients() {
+    for client in "$state"/client.*; do
+        [ -f "$client" ] || continue
+        iface=${client##*/client.}
+        path=/sys/class/net/$iface
+        IFS= read -r pid <"$client"
+        changes=
+        IFS= read -r changes 2>/dev/null <"$path/carrier_changes" || :
+        IFS= read -r started <"$state/carrier.$iface"
+        if ! kill -0 "$pid" 2>/dev/null || ! link_ready "$path" || [ "$changes" != "$started" ]; then
+            stop_client "$iface"
+        fi
+    done
+    for path in /sys/class/net/*; do
+        [ -d "$path" ] || continue
+        iface=${path##*/}
+        case "$iface" in lo|wl*|p2p-*|tobi-ap*|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*) continue ;; esac
+        [ -f "$state/client.$iface" ] && continue
+        if [ -d "$path/phy80211" ] || [ -d "$path/wireless" ]; then continue; fi
+        IFS= read -r type <"$path/type" && [ "$type" = 1 ] || continue
+        IFS= read -r flags <"$path/flags" || continue
+        if [ $((flags & 1)) = 0 ]; then
+            ip link set dev "$iface" up 2>/dev/null || continue
+        fi
+        link_ready "$path" || continue
+        changes=
+        IFS= read -r changes 2>/dev/null <"$path/carrier_changes" || :
+        printf '%s\n' "$changes" >"$state/carrier.$iface"
+        echo "$iface: Ethernet link up; requesting DHCP."
+        udhcpc -f -i "$iface" -t 3 -T 2 -A 6 -s "$hook" >/dev/null 2>&1 &
+        printf '%s\n' "$!" >"$state/client.$iface"
+    done
+}
+
+check_uplink() {
+    uplink=
+    IFS= read -r uplink 2>/dev/null </run/tobi-dhcp/wired-uplink || :
+    if [ "$uplink" != "$previous" ]; then
+        rm -f /run/tobi-network-ready
+        if [ -n "$uplink" ]; then echo "Wired uplink: $uplink"; else echo "Wired uplink unavailable."; fi
+        previous=$uplink
+    fi
+    if [ -n "$clock_pid" ]; then
+        kill -0 "$clock_pid" 2>/dev/null && return
+        wait "$clock_pid" 2>/dev/null || :
+        clock_pid=
+        if [ -n "$uplink" ] && [ "$uplink" = "$syncing" ]; then
+            printf '%s\n' "$uplink" >"$state/ready"
+            mv "$state/ready" /run/tobi-network-ready
+        fi
+    fi
+    if [ -n "$uplink" ] && [ ! -e /run/tobi-network-ready ]; then
+        syncing=$uplink
+        /usr/share/tobi/sync-clock &
+        clock_pid=$!
+    fi
+}
+
+while :; do
+    check_clients
+    check_uplink
+    [ -e /run/tobi-network-done ] || : >/run/tobi-network-done
+    sleep 1
+done

@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="640" viewBox="0 0 1000 640">
+  <title>Checking power and the Linux heartbeat on the TMDS62LEVM</title>
+  <desc>Top view of the PROC181E1-1 board, with enlarged details. A powered USB-C cable slides into J17, the upper power port. LD8 then indicates input voltage, LD5 indicates successful power negotiation, and LD6 indicates power good. After Linux enables its heartbeat, LD9 blinks. The animation illustrates the sequence and cadence.</desc>
+  <defs>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; }
+      .board-name { font-size: 20px; fill: #202729; font-weight: 700; }
+      .view { font-size: 18px; fill: #526064; }
+      .section { font-size: 25px; font-weight: 700; fill: #202729; letter-spacing: -.4px; }
+      .designator { font-size: 25px; font-weight: 700; fill: #202729; }
+      .meaning { font-size: 19px; fill: #465458; }
+      .region { fill: none; stroke: white; stroke-width: 3.5; }
+      .region-edge { fill: none; stroke: #364548; stroke-width: 1; }
+      .leader-base { fill: none; stroke: white; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+      .leader { fill: none; stroke: #45585a; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .instruction { fill: white; font-size: 29px; font-weight: 600; letter-spacing: -.45px; }
+      .explanation { fill: #e2e7e7; font-size: 19px; }
+    </style>
+    <linearGradient id="wireBlack" x2="0" y2="1">
+      <stop stop-color="#22282a"/><stop offset=".28" stop-color="#525b5c"/><stop offset=".57" stop-color="#343c3d"/><stop offset="1" stop-color="#151b1c"/>
+    </linearGradient>
+    <linearGradient id="bootBlack" x2="0" y2="1">
+      <stop stop-color="#242a2a"/><stop offset=".15" stop-color="#535c5c"/><stop offset=".44" stop-color="#3e4849"/><stop offset=".85" stop-color="#353c3c"/><stop offset="1" stop-color="#1e2425"/>
+    </linearGradient>
+    <linearGradient id="plugMetal" x2="0" y2="1">
+      <stop stop-color="#737e81"/><stop offset=".18" stop-color="#c0c9c8"/><stop offset=".48" stop-color="#f1f4f1"/>
+      <stop offset=".78" stop-color="#abb7b6"/><stop offset="1" stop-color="#6e7a7c"/>
+    </linearGradient>
+    <filter id="cableShadow" x="-15%" y="-60%" width="135%" height="230%">
+      <feDropShadow dx="0" dy="3" stdDeviation="2.1" flood-color="#243331" flood-opacity=".20"/>
+    </filter>
+    <g id="power-plug" transform="scale(1.934)">
+      <g filter="url(#cableShadow)">
+        <path d="M-86 0C-130 0 -155 1 -184 14S-259 34 -342 28" fill="none" stroke="#202727" stroke-width="15" stroke-linecap="round"/>
+        <path d="M-86 -1C-130 -1 -155 0 -184 13S-259 33 -342 27" fill="none" stroke="#394142" stroke-width="11" stroke-linecap="round"/>
+        <path d="M-86 -4C-130 -4 -155 -3 -184 10S-259 30 -342 24" fill="none" stroke="#626a69" opacity=".66" stroke-width="2"/>
+        <path d="M-25 -11.9H-3q3 0 3 2.8V9q0 2.9 -3 2.9h-22z" fill="url(#plugMetal)" stroke="#808d8e" stroke-width="1"/>
+        <path d="M-18 -9.8h15M-18 9.5H-4" stroke="#f5f7f5" fill="none" stroke-width="1"/>
+        <path d="M-96 -7.4l21 -3 -1 20.8 -20 -3.6z" fill="url(#wireBlack)" stroke="#2d3637"/>
+        <path d="M-89 -7.5l1.3 15M-84 -8.4l1.5 16.8" stroke="#242c2d" fill="none" stroke-width="1.4"/>
+        <path d="M-19 -14.2q0 -2.6 -3.5 -2.6H-64q-5 0 -8 2.6l-6.5 4.9v18.6L-72 14q3 2.7 8 2.7h41.5q3.5 0 3.5 -2.6z" fill="url(#bootBlack)" stroke="#232a29" stroke-width="1.15"/>
+        <path d="M-22 -13.5h-41q-6 0 -9 3.0M-22 13.2h-41" stroke="#86908d" opacity=".47" fill="none"/>
+        <rect x="-28" y="-15" width="2.3" height="30" rx="1" fill="#282e2e" opacity=".65"/>
+      </g>
+    </g>
+    <g id="board">
+      <!-- At full insertion the nose is under the shell and the hood meets the photographed lip at x=534. -->
+      <g aria-label="Powered USB-C cable" transform="translate(439 826)">
+        <animateTransform attributeName="transform" type="translate"
+          from="439 826" to="571 826" begin=".48s" dur="2.16s" fill="freeze"
+          calcMode="spline" keyTimes="0;1" keySplines=".40 0 .26 1"/>
+        <use href="#power-plug"/>
+      </g>
+      <image href="tmds62levm-top.png" width="2000" height="1125"/>
+      <g opacity="0">
+        <animate attributeName="opacity" from="0" to="1" begin="2.64s" dur=".12s" fill="freeze"/>
+        <use href="tmds62levm-indicators.svg#ld8"/>
+      </g>
+      <g opacity="0">
+        <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.25;.265;1" dur="12s" fill="freeze"/>
+        <use href="tmds62levm-indicators.svg#ld5"/>
+      </g>
+      <g opacity="0">
+        <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.285;.30;1" dur="12s" fill="freeze"/>
+        <use href="tmds62levm-indicators.svg#ld6"/>
+      </g>
+      <g opacity="0">
+        <!-- Four gentle illustrative pulses; a lit final frame doubles as the still guide. -->
+        <animate attributeName="opacity"
+          values="0;0;.98;.98;0;0;.98;.98;0;0;.98;.98;0;0;.98;.98"
+          keyTimes="0;.51;.545;.57;.61;.645;.68;.705;.745;.78;.815;.84;.88;.92;.955;1"
+          dur="12s" fill="freeze"/>
+        <use href="tmds62levm-indicators.svg#ld9"/>
+      </g>
+    </g>
+    <path id="ld5-line" d="M766 109h11l9-4h8"/>
+    <path id="ld8-line" d="M680 207h98l8-4h8"/>
+    <path id="ld6-line" d="M651 347h123l12-10h8"/>
+    <path id="ld9-line" d="M672 427h103l11-8h8"/>
+  </defs>
+
+  <rect width="1000" height="640" fill="#fafbf9"/>
+  <text class="board-name" x="32" y="39">TMDS62LEVM</text>
+  <text class="view" x="32" y="62">Top view</text>
+  <use href="#board" transform="translate(-150 63) scale(.412)"/>
+
+  <!-- White frames on the overview enclose exactly the areas enlarged on the right. -->
+  <g>
+    <rect class="region" x="12.7" y="370.4" width="114.1" height="67.6" rx="2"/>
+    <rect class="region-edge" x="12.7" y="370.4" width="114.1" height="67.6" rx="2"/>
+    <rect class="region" x="256.6" y="402.1" width="82.8" height="49" rx="2"/>
+    <rect class="region-edge" x="256.6" y="402.1" width="82.8" height="49" rx="2"/>
+  </g>
+
+  <text class="section" x="503" y="54">USB-C power · J17</text>
+  <svg x="503" y="77" width="277" height="164" viewBox="395 746 277 164">
+    <use href="#board"/>
+  </svg>
+  <rect x="503" y="77" width="277" height="164" fill="none" stroke="#bcc6c1"/>
+  <g aria-label="LD5 and LD8 leaders">
+    <use href="#ld5-line" class="leader-base"/><use href="#ld5-line" class="leader"/>
+    <use href="#ld8-line" class="leader-base"/><use href="#ld8-line" class="leader"/>
+  </g>
+  <text class="designator" x="805" y="110">LD5</text>
+  <text class="meaning" x="805" y="135">Power negotiated</text>
+  <text class="designator" x="805" y="210">LD8</text>
+  <text class="meaning" x="805" y="235">Input voltage present</text>
+
+  <text class="section" x="503" y="288">Board status</text>
+  <svg x="503" y="311" width="277" height="164" viewBox="987 823 201 119">
+    <use href="#board"/>
+  </svg>
+  <rect x="503" y="311" width="277" height="164" fill="none" stroke="#bcc6c1"/>
+  <g aria-label="LD6 and LD9 leaders">
+    <use href="#ld6-line" class="leader-base"/><use href="#ld6-line" class="leader"/>
+    <use href="#ld9-line" class="leader-base"/><use href="#ld9-line" class="leader"/>
+  </g>
+  <text class="designator" x="805" y="344">LD6</text>
+  <text class="meaning" x="805" y="370">Power good</text>
+  <text class="designator" x="805" y="426">LD9</text>
+  <text class="meaning" x="805" y="451">Linux heartbeat</text>
+
+  <rect y="554" width="1000" height="86" fill="#24292a"/>
+  <rect y="554" width="1000" height="3" fill="#b92529"/>
+  <g>
+    <animate attributeName="opacity" values="1;1;0;0" keyTimes="0;.28;.30;1" dur="12s" fill="freeze"/>
+    <text class="instruction" x="32" y="593">Connect the powered USB-C cable to J17.</text>
+    <text class="explanation" x="33" y="620">J17 is the upper USB-C port, closest to HDMI.</text>
+  </g>
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.30;.32;.49;.52;1" dur="12s" fill="freeze"/>
+    <text class="instruction" x="32" y="593">Check the three steady green LEDs.</text>
+    <text class="explanation" x="33" y="620">LD8 and LD5 indicate J17 power. LD6 indicates board power good.</text>
+  </g>
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.52;.55;1" dur="12s" fill="freeze"/>
+    <text class="instruction" x="32" y="593">Watch LD9 blink once Linux starts.</text>
+    <text class="explanation" x="33" y="620">LD8, LD5 and LD6 stay on. The heartbeat timing shown is illustrative.</text>
+  </g>
+</svg>

@@ -90,18 +90,7 @@ load_modules() {
         nls-iso8859-1 \
         ext4 \
         jbd2 \
-        mbcache \
-        phy-gmii-sel \
-        davinci-mdio \
-        mdio-bitbang \
-        of-mdio \
-        fixed-phy \
-        micrel \
-        dp83867 \
-        dp83869 \
-        realtek \
-        motorcomm \
-        ti-am65-cpsw-nuss
+        mbcache
     do
         modprobe "$module" >/dev/null 2>&1 || true
     done
@@ -141,121 +130,68 @@ load_modules() {
     done
 }
 
-network_has_route() {
-    ip route 2>/dev/null | grep -q '^default '
-}
-
-network_has_dns() {
-    [ -s /etc/resolv.conf ] && grep -q '^nameserver ' /etc/resolv.conf
-}
-
-network_link_ready() {
-    [ -d "/sys/class/net/$1" ] || return 1
-    link_carrier="/sys/class/net/$1/carrier"
-    [ -e "$link_carrier" ] || return 0
-    [ "$(cat "$link_carrier" 2>/dev/null)" = "1" ]
-}
-
-wait_for_carrier() {
-    wait_iface="$1"
-
-    for _ in 1 2 3 4 5 6 7 8; do
-        network_link_ready "$wait_iface" && return 0
-        sleep 1
+load_wired_modules() {
+    command -v modprobe >/dev/null 2>&1 || return 0
+    for module in \
+        phy-gmii-sel \
+        davinci-mdio \
+        mdio-bitbang \
+        of-mdio \
+        fixed-phy \
+        micrel \
+        dp83867 \
+        dp83869 \
+        realtek \
+        motorcomm \
+        ti-am65-cpsw-nuss
+    do
+        modprobe "$module" || true
     done
-
-    return 1
 }
 
-run_dhcp() {
-    dhcp_iface="$1"
-    set -- udhcpc -f -i "$dhcp_iface" -p "/run/udhcpc.$dhcp_iface.pid" -q -n -t 5 -T 3
-    [ -z "$script" ] || set -- "$@" -s "$script"
+load_wifi_modules() {
+    command -v modprobe >/dev/null 2>&1 || return 0
+    # The SDIO transport registers a platform device. Load the core explicitly
+    # because the initramfs has no userspace module autoloader.
+    modprobe cc33xx || true
+    modprobe cc33xx-sdio || true
+}
 
-    # The packet-socket error path in udhcpc can keep reopening a down
-    # interface without exhausting its discover retry count. Keep it in the
-    # foreground so this PID remains ours, and enforce a wall-clock deadline.
-    "$@" </dev/null >>"$network_log" 2>&1 &
-    dhcp_pid="$!"
-    dhcp_elapsed=0
-    while kill -0 "$dhcp_pid" 2>/dev/null; do
-        if ! network_link_ready "$dhcp_iface" || [ "$dhcp_elapsed" -ge 30 ]; then
-            echo "DHCP stopped on $dhcp_iface after $dhcp_elapsed seconds: link unavailable or startup deadline reached." >>"$network_log"
-            kill -TERM "$dhcp_pid" 2>/dev/null || true
-            sleep 1
-            kill -KILL "$dhcp_pid" 2>/dev/null || true
-            wait "$dhcp_pid" 2>/dev/null || true
-            return 1
+start_status_display() {
+    # The AM64 GP EVM's DT owns the OLED's I2C address, supply and expander
+    # reset GPIO. Never manipulate the shared GPIO expander directly.
+    command -v modprobe >/dev/null 2>&1 && \
+        modprobe ssd1307fb >/run/tobi-oled.log 2>&1 || true
+
+    tobi_oled_present=0
+    tobi_other_display=0
+    for fb in /sys/class/graphics/fb*; do
+        [ -r "$fb/name" ] || continue
+        if [ "$(cat "$fb/name")" = "Solomon SSD1307" ] && \
+           [ "$(cat "$fb/virtual_size" 2>/dev/null)" = "96,16" ]; then
+            tobi_oled_present=1
+        else
+            tobi_other_display=1
         fi
-        sleep 1
-        dhcp_elapsed=$((dhcp_elapsed + 1))
     done
-    wait "$dhcp_pid"
-}
+    [ "$tobi_oled_present" = "1" ] || return 0
 
-bring_up_network() {
-    command -v ip >/dev/null 2>&1 || return 0
-    command -v udhcpc >/dev/null 2>&1 || return 0
-
-    script="/usr/share/udhcpc/default.script"
-    [ -x "$script" ] || script=""
-
-    ip link set lo up 2>/dev/null || true
-    mkdir -p /run
-    network_log="/run/tobi-network.log"
-    : >"$network_log"
-
-    # Ethernet on TI boards may appear before PHY link is ready. Retry DHCP
-    # across all non-loopback interfaces so the installer is online before a
-    # user can start a network image flash.
-    for _ in 1 2 3; do
-        for iface_path in /sys/class/net/*; do
-            iface="${iface_path##*/}"
-            [ "$iface" = "lo" ] && continue
-
-            if ! ip link set "$iface" up >>"$network_log" 2>&1; then
-                echo "Could not bring $iface up; skipping DHCP." >>"$network_log"
-                continue
-            fi
-            if ! wait_for_carrier "$iface"; then
-                echo "No usable link on $iface; skipping DHCP." >>"$network_log"
-                continue
-            fi
-
-            echo "Requesting DHCP on $iface..." >/dev/console
-            ip -details link show dev "$iface" >>"$network_log" 2>&1 || true
-            run_dhcp "$iface" >>"$network_log" 2>&1 || true
-
-            if network_has_route && network_has_dns; then
-                echo "Network ready on $iface." >/dev/console
-                return 0
+    if [ "$tobi_other_display" = "0" ]; then
+        # With no full-size framebuffer, fbcon would use the OLED as a tiny
+        # terminal. Detach it before starting status writes or the serial UI.
+        for vt in /sys/class/vtconsole/vtcon*; do
+            if [ -w "$vt/bind" ] && grep -q 'frame buffer' "$vt/name" 2>/dev/null; then
+                echo 0 >"$vt/bind" 2>/dev/null || true
             fi
         done
-        sleep 2
-    done
+    fi
 
-    echo "Network not configured; TOBI can still flash local images. Details: $network_log" >/dev/console
+    /usr/bin/tobi --status-display >>/run/tobi-oled.log 2>&1 &
 }
 
-clock_year() {
-    date -u +%Y 2>/dev/null || echo 1970
-}
-
-sync_clock() {
-    command -v rdate >/dev/null 2>&1 || return 0
-    [ "$(clock_year)" -ge 2024 ] 2>/dev/null && return 0
-    network_has_route || return 0
-
-    for server in time.nist.gov time-a-g.nist.gov time-b-g.nist.gov; do
-        echo "Setting clock from $server..." >/dev/console
-        rdate -s "$server" >/dev/console 2>&1 || true
-        [ "$(clock_year)" -ge 2024 ] 2>/dev/null && {
-            echo "Clock set to $(date -u)." >/dev/console
-            return 0
-        }
-    done
-
-    echo "Clock not synchronized; HTTPS downloads may fail." >/dev/console
+start_wired_network() {
+    load_wired_modules
+    exec /usr/share/tobi/wired-network
 }
 
 start_debug_shell() {
@@ -285,11 +221,18 @@ tobi_ttys_from_cmdline() {
         ttys="/dev/tty0,/dev/ttyS2"
     fi
 
+    # Stock uEnv also passes this default list explicitly. Reserve the only
+    # framebuffer for OLED status; other custom TTY lists remain available.
+    if [ "$ttys" = "/dev/tty0,/dev/ttyS2" ] && \
+       [ "${tobi_oled_present:-0}" = "1" ] && [ "${tobi_other_display:-0}" = "0" ]; then
+        ttys="/dev/ttyS2"
+    fi
+
     echo "$ttys" | tr ',' ' '
 }
 
 tobi_extra_args_from_cmdline() {
-    args=""
+    args="--defer-startup-catalog"
 
     if [ "${TOBI_TEST_PROXY_SETUP:-}" = "1" ] || \
         cmdline_has "tobi.test_proxy_setup=1" || \
@@ -305,6 +248,21 @@ tty_is_linux_vt() {
         /dev/tty0|/dev/tty[1-9]) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+serial_boot_status() {
+    command -v timeout >/dev/null 2>&1 || return 0
+    message="$1"
+    for boot_tty in $(tobi_ttys_from_cmdline); do
+        case "$boot_tty" in
+            /dev/*) ;;
+            *) boot_tty="/dev/$boot_tty" ;;
+        esac
+        [ -c "$boot_tty" ] || continue
+        tty_is_linux_vt "$boot_tty" && continue
+        # Some UARTs wait for carrier when opened. Keep this diagnostic bounded.
+        timeout 1 /bin/sh -c 'printf "\r\n%s\r\n" "$1" >"$2"' sh "$message" "$boot_tty" 2>/dev/null || true
+    done
 }
 
 tty_status() {
@@ -369,33 +327,50 @@ start_tobi_on_tty() {
     return "$rc"
 }
 
-start_tobi_on_tty_forever() {
+recovery_shell_on_tty() {
+    recovery_tty="$1"
+    case "$recovery_tty" in
+        /dev/*) ;;
+        *) recovery_tty="/dev/$recovery_tty" ;;
+    esac
+    [ -c "$recovery_tty" ] || recovery_tty="/dev/console"
+    stty -F "$recovery_tty" sane 2>/dev/null || true
+    tty_status "$recovery_tty" "TOBI has exited. Console shell on $recovery_tty."
+    if ! tty_is_linux_vt "$recovery_tty" && command -v setsid >/dev/null 2>&1; then
+        setsid -c /bin/sh -i <"$recovery_tty" >"$recovery_tty" 2>&1
+    else
+        /bin/sh -i <"$recovery_tty" >"$recovery_tty" 2>&1
+    fi
+}
+
+run_tobi_console() {
     tty="$1"
 
-    while true; do
-        start_tobi_on_tty "$tty"
-        rc="$?"
-        case "$tty" in
-            /dev/*) status_tty="$tty" ;;
-            *) status_tty="/dev/$tty" ;;
-        esac
-        tty_status "$status_tty" "TOBI on $status_tty exited with status $rc; restarting."
-        sleep 1
-    done
+    start_tobi_on_tty "$tty"
+    rc="$?"
+    case "$tty" in
+        /dev/*) status_tty="$tty" ;;
+        *) status_tty="/dev/$tty" ;;
+    esac
+    [ "$rc" = "0" ] || tty_status "$status_tty" "TOBI on $status_tty exited with status $rc."
+    recovery_shell_on_tty "$status_tty"
 }
 
 log_memory "after mounts"
 quiet_kernel_console
 log_memory "after quiet console"
+serial_boot_status "TOBI initramfs is preparing storage and display"
 load_modules
 log_memory "after modules"
+start_status_display
 configure_memory_tuning
 log_memory "after memory tuning"
 
-bring_up_network
-log_memory "after network"
-sync_clock
-log_memory "after clock sync"
+# The console must remain usable while interfaces initialize or no cable is
+# attached. Keep worker output in RAM so it cannot interrupt the active UI.
+start_wired_network </dev/null >>/run/tobi-network.log 2>&1 &
+load_wifi_modules </dev/null >/run/tobi-wifi-init.log 2>&1 &
+/usr/share/tobi/tobi-ap run </dev/null >/run/tobi-ap.log 2>&1 &
 
 TOBI_TTYS="$(tobi_ttys_from_cmdline)"
 export TOBI_TTYS
@@ -407,6 +382,9 @@ TOBI_MANIFEST_SOURCE="${TOBI_MANIFEST_SOURCE:-${TOBI_MANIFEST_URL:-$TOBI_DEFAULT
 TOBI_EXTRA_ARGS="$(tobi_extra_args_from_cmdline)"
 export TOBI_EXTRA_ARGS
 
+/usr/share/tobi/serve-portal --mode live --allow-write --manifest "$TOBI_MANIFEST_SOURCE" \
+    </dev/null >/run/tobi-portal.log 2>&1 &
+
 start_debug_shell
 
 primary_tty=""
@@ -416,17 +394,18 @@ for tty in $TOBI_TTYS; do
         continue
     fi
 
-    start_tobi_on_tty_forever "$tty" &
+    run_tobi_console "$tty" &
 done
 
-while true; do
-    if [ -n "$primary_tty" ]; then
-        start_tobi_on_tty "$primary_tty"
-        rc="$?"
-        echo "TOBI on $primary_tty exited with status $rc; starting recovery shell on /dev/console." >/dev/console
-    else
-        echo "No TOBI TTYs configured; starting recovery shell on /dev/console." >/dev/console
-    fi
+if [ -n "$primary_tty" ]; then
+    run_tobi_console "$primary_tty"
+else
+    echo "No TOBI TTYs configured; starting recovery shell on /dev/console." >/dev/console
+    recovery_shell_on_tty /dev/console
+fi
 
-    /bin/sh </dev/console >/dev/console 2>&1
+# PID 1 must stay alive after the console shell exits. Q never relaunches TOBI.
+while true; do
+    wait
+    sleep 60
 done

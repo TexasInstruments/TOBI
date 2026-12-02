@@ -1,0 +1,18 @@
+{
+  "connections": {
+    "seconds": 11,
+    "alt": "A blue Ethernet cable plugs into J9 on the right. A powered USB-C cable plugs into J17 on the left. LD8, LD5 and LD6 light up as the plug seats and stay on. LD9 blinks once Linux starts."
+  },
+  "hdmi-keyboard": {
+    "seconds": 15,
+    "alt": "Connect the monitor to HDMI J13 on the left and the keyboard to USB-A J15 on the right. Plug the powered USB-C cable into J17 below HDMI. LD8, LD5 and LD6 light up as the plug seats and stay on. LD9 blinks once Linux starts."
+  },
+  "usb-serial": {
+    "seconds": 14,
+    "alt": "A host data cable plugs into the upper Micro-B connector J7. Open the first FTDI port at 115200 baud, 8N1, with flow control off. Plug the powered USB-C cable into J17. LD8, LD5 and LD6 light up as the plug seats and stay on. LD9 blinks once Linux starts."
+  },
+  "led-check": {
+    "seconds": 12,
+    "alt": "A powered USB-C cable slides into J17 in the top view and close-up. LD8, LD5 and LD6 light up and stay on. LD9 blinks once Linux starts."
+  }
+}

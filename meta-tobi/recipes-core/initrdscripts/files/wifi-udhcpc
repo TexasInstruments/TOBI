@@ -1,0 +1,38 @@
+#!/bin/sh
+
+# The wired DHCP hook can already own the default route and resolver.
+# Use a lower priority Wi-Fi default without replacing wired DNS.
+set -f
+case "${interface:-}" in
+    ''|*[!a-zA-Z0-9_.-]*) exit 1 ;;
+esac
+[ -d "/sys/class/net/$interface/phy80211" ] || [ -d "/sys/class/net/$interface/wireless" ] || exit 1
+
+clear_default_routes() {
+    while ip -4 route del default dev "$interface" 2>/dev/null; do :; done
+}
+
+case "${1:-}" in
+    deconfig)
+        rm -f /run/tobi-station-address
+        clear_default_routes
+        ip -4 addr flush dev "$interface" scope global
+        ;;
+    bound|renew)
+        [ -n "${ip:-}" ] && [ -n "${mask:-}" ] || exit 1
+        ip -4 addr replace "$ip/$mask" broadcast + dev "$interface" || exit 1
+        clear_default_routes
+        metric=65536
+        for gateway in ${router:-}; do
+            ip -4 route add default via "$gateway" dev "$interface" metric "$metric" || true
+            metric=$((metric + 1))
+        done
+        # Publish only DHCP addresses that the kernel accepted. The local setup
+        # portal can display the new uplink address to clients still on the AP.
+        address_tmp=/run/tobi-wifi/station-address.tmp
+        printf '%s\n' "$ip" >"$address_tmp" && chmod 0644 "$address_tmp" &&
+            mv "$address_tmp" /run/tobi-station-address || exit 1
+        ;;
+    *) exit 1 ;;
+esac
+exec /usr/share/tobi/dhcp-resolver wifi "$1"

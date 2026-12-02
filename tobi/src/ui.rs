@@ -2,10 +2,14 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, Borders, Cell, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table,
+    TableState, Wrap,
+};
 
 use crate::app::{
     App, ObstacleKind, ProxyConfigField, ProxyMode, RunnerObstacle, Screen, UpdateChoice,
+    WifiConfigField,
 };
 use crate::custom_image::CustomImage;
 use crate::device::{InstallTarget, format_bytes};
@@ -50,11 +54,40 @@ pub fn render(frame: &mut Frame, app: &App) {
         Screen::Complete => render_complete(frame, app, chunks[1]),
         Screen::Error => render_error(frame, app, chunks[1]),
         Screen::ProxyConfig => render_proxy_config(frame, app, chunks[1]),
+        Screen::WifiConfig => render_wifi_config(frame, app, chunks[1]),
     }
     render_footer(frame, app, chunks[2]);
     if app.has_warning() {
         render_warning(frame, app, root);
     }
+    if app.network_log().is_some() {
+        render_network_log(frame, app, root);
+    }
+}
+
+fn render_network_log(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(log) = app.network_log() else {
+        return;
+    };
+    frame.render_widget(Clear, area);
+    let block = panel_block(" Network Log ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(2)])
+        .split(inner);
+    frame.render_widget(
+        Paragraph::new(log.text.as_str()).scroll((log.row, log.column)),
+        chunks[0],
+    );
+    frame.render_widget(
+        Paragraph::new(
+            "Arrows scroll | PgUp/PgDn page | Home/End | R refresh\nEsc/Enter/L returns to TOBI",
+        )
+        .style(Style::default().fg(TI_TEAL)),
+        chunks[1],
+    );
 }
 
 pub fn render_boot_guide_qr(frame: &mut Frame, app: &App) {
@@ -201,7 +234,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
         RunMode::Mock => "MOCK",
         RunMode::Live => "LIVE",
     };
-    let title = Line::from(vec![
+    let title = vec![
         Span::styled(
             "TOBI",
             Style::default()
@@ -218,14 +251,13 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
                 TI_TEAL
             }),
         ),
-    ]);
-    let board_line = Line::from(vec![
+        Span::raw(" | "),
         Span::styled("Detected board: ", label_style()),
         Span::styled(
             app.board().name.clone(),
             Style::default().fg(TI_WHITE).add_modifier(Modifier::BOLD),
         ),
-    ]);
+    ];
     let status_line = Line::from(vec![
         Span::styled("Time: ", label_style()),
         Span::styled(
@@ -239,7 +271,11 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
             Style::default().fg(TI_WHITE),
         ),
     ]);
-    let paragraph = Paragraph::new(vec![title, board_line, status_line])
+    let proxy_line = Line::from(vec![
+        Span::styled("Proxy: ", label_style()),
+        Span::raw(app.proxy_status()),
+    ]);
+    let paragraph = Paragraph::new(vec![Line::from(title), status_line, proxy_line])
         .block(
             Block::default()
                 .borders(Borders::BOTTOM)
@@ -256,7 +292,7 @@ fn render_welcome(frame: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
-    let split_for_qr = inner.width >= 86 && inner.height >= 19;
+    let split_for_qr = inner.width >= 86 && inner.height >= 24;
     let chunks = if split_for_qr {
         Layout::default()
             .direction(Direction::Horizontal)
@@ -268,13 +304,18 @@ fn render_welcome(frame: &mut Frame, app: &App, area: Rect) {
             .constraints([Constraint::Percentage(100)])
             .split(inner)
     };
-    let compact = !split_for_qr && inner.height < 16;
+    let compact = !split_for_qr && inner.height < 19;
 
     let mut lines = welcome_intro_lines(app);
+    let wifi_available = app.can_configure_wifi();
     if compact {
         lines.extend([
             Line::from("Flash an OS image from the internet or local media."),
-            Line::from("Plug in Ethernet and a keyboard to proceed."),
+            Line::from(if wifi_available {
+                "Plug in Ethernet or press W for Wi-Fi."
+            } else {
+                "Plug in Ethernet and a keyboard to proceed."
+            }),
             Line::from("No network? Attach FAT32 USB media with a compatible image."),
         ]);
     } else {
@@ -282,22 +323,32 @@ fn render_welcome(frame: &mut Frame, app: &App, area: Rect) {
             Line::from("Pick and flash a fresh OS image from the internet,"),
             Line::from("or install a compatible local image from attached media."),
             Line::from(""),
-            Line::from("Please plug in an Ethernet cable and keyboard to proceed."),
+            Line::from(if wifi_available {
+                "Plug in Ethernet or press W to connect to Wi-Fi."
+            } else {
+                "Please plug in an Ethernet cable and keyboard to proceed."
+            }),
             Line::from("TOBI can be used with an external display or from the serial console."),
             Line::from(""),
             Line::from("If no network is available, plug in a FAT32-formatted USB drive"),
             Line::from("containing compatible image files and flash that way."),
         ]);
     }
+    if !compact {
+        lines.push(Line::from(""));
+    }
     lines.extend([
-        Line::from(""),
         Line::from(vec![
             Span::styled("TI processors: ", label_style()),
             Span::raw(TI_PROCESSORS_URL),
         ]),
         Line::from(""),
         Line::from(Span::styled(
-            "Press Enter to continue.",
+            if wifi_available {
+                "Enter to continue | W for Wi-Fi | P to configure proxy"
+            } else {
+                "Enter to continue | P to configure proxy"
+            },
             Style::default().fg(TI_TEAL).add_modifier(Modifier::BOLD),
         )),
     ]);
@@ -321,7 +372,7 @@ fn render_welcome(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn welcome_intro_lines(app: &App) -> Vec<Line<'static>> {
-    vec![
+    let mut lines = vec![
         Line::from(Span::styled(
             "Welcome to TOBI",
             Style::default().fg(TI_RED).add_modifier(Modifier::BOLD),
@@ -342,8 +393,23 @@ fn welcome_intro_lines(app: &App) -> Vec<Line<'static>> {
             Span::styled("Ethernet: ", label_style()),
             Span::raw(app.system_status().ethernet.clone()),
         ]),
-        Line::from(""),
-    ]
+        Line::from(vec![
+            Span::styled("Catalog: ", label_style()),
+            Span::raw(app.catalog_status()),
+        ]),
+    ];
+    if let Some(address) = app.station_address() {
+        lines.push(Line::from(format!("Wi-Fi address: http://{address}/")));
+    }
+    if let Some(ap) = app.setup_ap() {
+        lines.push(Line::from(format!("Setup Wi-Fi: {} (open)", ap.ssid)));
+        lines.push(Line::from(format!("Portal: http://{}/", ap.address)));
+    }
+    if let Some(notice) = app.wifi_notice() {
+        lines.push(Line::from(notice.to_owned()));
+    }
+    lines.push(Line::from(""));
+    lines
 }
 
 fn render_image_select(frame: &mut Frame, app: &App, area: Rect) {
@@ -367,10 +433,23 @@ fn render_image_select(frame: &mut Frame, app: &App, area: Rect) {
         .highlight_symbol(">");
     frame.render_stateful_widget(list, chunks[0], &mut state);
 
-    let details = app
-        .selected_catalog_image()
-        .map(|image| image_details(image, chunks[1]))
-        .unwrap_or_else(|| vec![Line::from("No image selected.")]);
+    let mut details = vec![Line::from(format!("Catalog: {}", app.catalog_status()))];
+    if let Some(notice) = app.wifi_notice() {
+        details.push(Line::from(notice));
+    }
+    details.push(Line::from("P: set UTC time and configure proxy"));
+    if app.can_configure_wifi() {
+        details.push(Line::from("Press W to connect to Wi-Fi"));
+    }
+    if let Some(path) = app.network_log_path() {
+        details.push(Line::from(format!("Network details: {path}")));
+    }
+    details.push(Line::from(""));
+    details.extend(
+        app.selected_catalog_image()
+            .map(|image| image_details(image, chunks[1]))
+            .unwrap_or_else(|| vec![Line::from("No image selected.")]),
+    );
     frame.render_widget(
         Paragraph::new(details)
             .block(panel_block(" Details "))
@@ -558,6 +637,23 @@ fn render_confirm(frame: &mut Frame, app: &App, area: Rect) {
 fn render_proxy_config(frame: &mut Frame, app: &App, area: Rect) {
     let popup = centered_rect(78, 84, area);
     frame.render_widget(Clear, popup);
+    if app.catalog_time_only() {
+        let mut lines = vec![Line::from(app.status())];
+        if !app.catalog_retry_in_progress() {
+            lines.push(input_line("UTC time", app.proxy_time_input(), true, 19));
+            lines.push(Line::from("YYYY-MM-DD HH:MM:SS"));
+        }
+        if let Some(warning) = app.warning() {
+            lines.extend(warning.lines().map(Line::from));
+        }
+        frame.render_widget(
+            Paragraph::new(lines)
+                .block(panel_block(" Set UTC Time "))
+                .wrap(Wrap { trim: false }),
+            popup,
+        );
+        return;
+    }
     let time_active = app.proxy_config_field() == ProxyConfigField::Time;
     let choice_active = app.proxy_config_field() == ProxyConfigField::ProxyChoice;
     let proxy_active = app.proxy_config_field() == ProxyConfigField::Proxy;
@@ -604,6 +700,10 @@ fn render_proxy_config(frame: &mut Frame, app: &App, area: Rect) {
         Line::from("Esc keeps local images."),
     ];
 
+    if popup.height < 20 {
+        lines.retain(|line| line.width() > 0);
+    }
+
     if let Some(warning) = app.warning() {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
@@ -619,6 +719,82 @@ fn render_proxy_config(frame: &mut Frame, app: &App, area: Rect) {
             .wrap(Wrap { trim: false }),
         popup,
     );
+}
+
+fn render_wifi_config(frame: &mut Frame, app: &App, area: Rect) {
+    let popup = centered_rect(90, 90, area);
+    frame.render_widget(Clear, popup);
+    if app.wifi_config_field() == WifiConfigField::Networks {
+        render_wifi_networks(frame, app, popup);
+        return;
+    }
+
+    let field = app.wifi_config_field();
+    let busy = app.wifi_busy();
+    let field_width = usize::from(popup.width.saturating_sub(27)).min(24);
+    let mut lines = vec![input_line(
+        "Network name (SSID)",
+        app.wifi_ssid(),
+        !busy && field == WifiConfigField::Ssid,
+        field_width,
+    )];
+    if field == WifiConfigField::Password {
+        let password_mask = "*".repeat(app.wifi_password_len().min(field_width));
+        lines.push(input_line("Password", &password_mask, !busy, field_width));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(app.status()));
+
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(panel_block(" Connect to Wi-Fi "))
+            .wrap(Wrap { trim: false }),
+        popup,
+    );
+}
+
+fn render_wifi_networks(frame: &mut Frame, app: &App, area: Rect) {
+    let block = panel_block(" Wi-Fi Networks ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let status = Paragraph::new(vec![
+        Line::from(app.status()),
+        Line::from(crate::wifi::CAPTIVE_PORTAL_NOTE),
+    ])
+    .wrap(Wrap { trim: true });
+    if app.wifi_scanning() || app.wifi_networks().is_empty() {
+        frame.render_widget(status, inner);
+        return;
+    }
+
+    let [list_area, status_area] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(3)]).areas(inner);
+    let rows = app.wifi_networks().iter().map(|network| {
+        Row::new([
+            Cell::from(network.ssid.as_str()),
+            Cell::from(network.security.label()),
+            Cell::from(format!("{} dBm", network.signal_dbm)),
+        ])
+    });
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Min(1),
+            Constraint::Length(19),
+            Constraint::Length(8),
+        ],
+    )
+    .header(Row::new(["Network", "Security", "Signal"]).style(Style::default().fg(TI_TEAL)))
+    .row_highlight_style(
+        Style::default()
+            .fg(TI_WHITE)
+            .bg(TI_RED)
+            .add_modifier(Modifier::BOLD),
+    )
+    .highlight_symbol("> ");
+    let mut selected = TableState::default().with_selected(Some(app.wifi_network_index()));
+    frame.render_stateful_widget(table, list_area, &mut selected);
+    frame.render_widget(status, status_area);
 }
 
 fn render_installing(frame: &mut Frame, app: &App, area: Rect) {
@@ -1133,22 +1309,43 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
                 "G guide QR | Enter/R start over | Q quit".to_string()
             }
         }
-        Screen::Welcome => "Enter continue | Q quit".to_string(),
+        Screen::Welcome if app.can_configure_wifi() => {
+            "Enter continue | W Wi-Fi | P proxy setup | Q quit".to_string()
+        }
+        Screen::Welcome => "Enter continue | P proxy setup | Q quit".to_string(),
         Screen::UpdatePrompt => {
             "Arrows choose | Enter select | I install | S/Esc skip | Q quit".to_string()
         }
-        Screen::Installing => "installing | Space/Up/W jump | Ctrl-C quit".to_string(),
+        Screen::Installing => "installing | Space/Up/W jump | Quit available after install".to_string(),
+        Screen::ImageSelect if app.can_configure_wifi() => {
+            "Up/Down choose | Enter continue | W Wi-Fi | P proxy | R refresh | Q quit".to_string()
+        }
         Screen::ImageSelect => {
-            "Up/Down choose image | Enter continue | R refresh targets | Q quit".to_string()
+            "Up/Down choose | Enter continue | P proxy | R refresh | Q quit".to_string()
         }
         Screen::CustomImageSelect => {
             "Up/Down choose image | Enter continue | Backspace back | R rescan media | Q quit"
                 .to_string()
         }
+        Screen::ProxyConfig if app.catalog_retry_in_progress() => "Esc back to OS list".to_string(),
+        Screen::ProxyConfig if app.catalog_time_only() => {
+            "Enter set UTC and retry | Esc back to OS list".to_string()
+        }
         Screen::ProxyConfig => {
             "type field value | Enter next/retry | Up/Down field | Esc continue offline"
                 .to_string()
         }
+        Screen::WifiConfig if app.wifi_busy() => String::new(),
+        Screen::WifiConfig => match app.wifi_config_field() {
+            WifiConfigField::Networks => {
+                "Up/Down choose | Enter select | R rescan | M hidden/manual | Esc back".to_string()
+            }
+            WifiConfigField::Ssid => "Enter next | Esc networks".to_string(),
+            WifiConfigField::Password if app.wifi_password_required() => {
+                "Enter connect | Esc networks".to_string()
+            }
+            WifiConfigField::Password => "Enter connect | Tab edit SSID | Esc networks".to_string(),
+        },
         Screen::TargetSelect => {
             "Up/Down choose target | Left/Right hide/show partitions | Enter continue | R refresh | Q quit".to_string()
         }
@@ -1161,14 +1358,25 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
         Screen::Error => "Enter/R start over | Q quit".to_string(),
     };
     frame.render_widget(
-        Paragraph::new(Line::from(keys))
-            .style(Style::default().fg(TI_TEAL))
-            .block(
-                Block::default()
-                    .borders(Borders::TOP)
-                    .border_style(Style::default().fg(TI_RED)),
-            )
-            .alignment(Alignment::Center),
+        Paragraph::new(vec![
+            Line::from(keys),
+            Line::from(
+                if matches!(app.screen(), Screen::ProxyConfig | Screen::WifiConfig) {
+                    "F2 network log"
+                } else if app.can_configure_catalog_time() {
+                    "T set UTC and retry catalog | L network log"
+                } else {
+                    "L network log"
+                },
+            ),
+        ])
+        .style(Style::default().fg(TI_TEAL))
+        .block(
+            Block::default()
+                .borders(Borders::TOP)
+                .border_style(Style::default().fg(TI_RED)),
+        )
+        .alignment(Alignment::Center),
         area,
     );
 }
@@ -1376,12 +1584,16 @@ fn render_warning(frame: &mut Frame, app: &App, area: Rect) {
         )),
         Line::from(""),
     ];
+    if app.can_configure_wifi() {
+        lines.insert(1, Line::from("Press W to connect to Wi-Fi"));
+    }
     lines.extend(warning.lines().map(|line| Line::from(line.to_string())));
     lines.push(Line::from(""));
     lines.push(Line::from("Enter: continue with local/custom images"));
     lines.push(Line::from(
         "P: set UTC time and proxy, then retry online catalog",
     ));
+    lines.push(Line::from("L: view network log without leaving TOBI"));
 
     frame.render_widget(
         Paragraph::new(lines)
@@ -1622,6 +1834,95 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn wifi_login_masks_the_password_at_standard_terminal_sizes() {
+        let mut app = App::new(
+            crate::manifest::fallback_catalog(),
+            crate::board::DetectedBoard {
+                id: Some("tmds62levm".to_string()),
+                name: "TMDS62LEVM".to_string(),
+                compatible: Vec::new(),
+                source: crate::board::BoardSource::Mock,
+            },
+            Vec::new(),
+            RunMode::Mock,
+            false,
+            "catalog.json".to_string(),
+            None,
+            None,
+        );
+        let welcome = rendered_text(&app, 80, 24);
+        assert!(welcome.contains("W Wi-Fi"));
+
+        app.start_wifi_config();
+        assert_eq!(app.screen(), Screen::WifiConfig);
+        assert_eq!(app.wifi_config_field(), WifiConfigField::Networks);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while app.wifi_busy() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            app.poll_wifi();
+        }
+        let strongest = &app.wifi_networks()[0];
+        let output = rendered_text(&app, 80, 24);
+        for expected in [
+            "Wi-Fi Networks",
+            strongest.ssid.as_str(),
+            strongest.security.label(),
+            "Guest Wi-Fi",
+            "dBm",
+            "R rescan",
+            "M hidden/manual",
+            crate::wifi::CAPTIVE_PORTAL_NOTE,
+        ] {
+            assert!(output.contains(expected), "missing {expected:?}");
+        }
+        app.submit_wifi_config();
+        assert_eq!(app.wifi_config_field(), WifiConfigField::Password);
+        assert!(app.wifi_password_required());
+        let password = "qLw-private-passphrase";
+        for ch in password.chars() {
+            app.wifi_push(ch);
+        }
+
+        for (width, height) in [(80, 24), (128, 40)] {
+            let output = rendered_text(&app, width, height);
+            for expected in ["Connect to Wi-Fi", "Workshop Wi-Fi", "Password", "********"] {
+                assert!(
+                    output.contains(expected),
+                    "missing {expected:?} at {width}x{height}"
+                );
+            }
+            assert!(!output.contains(password));
+        }
+
+        app.submit_wifi_config();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while app.wifi_busy() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            app.poll_wifi();
+        }
+        assert_eq!(app.screen(), Screen::ImageSelect, "{}", app.status());
+        assert!(rendered_text(&app, 80, 24).contains("Wi-Fi connected"));
+    }
+
+    #[test]
+    fn network_log_is_readable_and_returns_to_the_result_on_standard_terminals() {
+        let mut app = crate::tests::completed_mock_emmc_app();
+        app.open_network_log();
+        for (width, height) in [(80, 24), (128, 40)] {
+            let output = rendered_text(&app, width, height);
+            for text in ["Network Log", "Live network diagnostics", "returns to TOBI"] {
+                assert!(
+                    output.contains(text),
+                    "missing {text:?} at {width}x{height}:\n{output}"
+                );
+            }
+        }
+        app.close_network_log();
+        assert_eq!(app.screen(), Screen::Complete);
+        assert!(!rendered_text(&app, 80, 24).contains("Live network diagnostics"));
     }
 
     #[test]

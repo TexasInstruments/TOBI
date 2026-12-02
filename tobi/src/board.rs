@@ -10,6 +10,28 @@ pub struct DetectedBoard {
     pub source: BoardSource,
 }
 
+impl DetectedBoard {
+    pub fn setup_ssid(&self) -> String {
+        const SUFFIX: &str = "-TOBI-AP";
+        let mut prefix = String::new();
+        for byte in self.name.bytes() {
+            if byte.is_ascii_alphanumeric() {
+                prefix.push(char::from(byte));
+            } else if !prefix.is_empty() && !prefix.ends_with('-') {
+                prefix.push('-');
+            }
+            if prefix.len() == 32 - SUFFIX.len() {
+                break;
+            }
+        }
+        let prefix = prefix.trim_end_matches('-');
+        format!(
+            "{}{SUFFIX}",
+            if prefix.is_empty() { "Board" } else { prefix }
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[allow(dead_code)]
 pub enum BoardSource {
@@ -138,6 +160,23 @@ fn match_catalog_device<'a>(
 mod tests {
     use super::*;
     use crate::manifest::DeviceEntry;
+
+    #[test]
+    fn setup_ssid_uses_the_board_label_and_preserves_the_suffix() {
+        let mut board = mock_board(&crate::manifest::fallback_catalog());
+        for (input, expected) in [
+            ("TMDS62LEVM", "TMDS62LEVM-TOBI-AP"),
+            ("BeaglePlay", "BeaglePlay-TOBI-AP"),
+            ("AT board\n /rev 2", "AT-board-rev-2-TOBI-AP"),
+            ("!?", "Board-TOBI-AP"),
+        ] {
+            board.name = input.to_string();
+            assert_eq!(board.setup_ssid(), expected);
+        }
+        board.name = "a".repeat(100);
+        assert_eq!(board.setup_ssid().len(), 32);
+        assert!(board.setup_ssid().ends_with("-TOBI-AP"));
+    }
 
     #[test]
     fn match_catalog_device_prefers_detected_compatible_order() {

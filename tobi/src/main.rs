@@ -3,16 +3,24 @@ mod board;
 mod boot_guide;
 mod boot_patch;
 mod boot_source;
+mod clock;
 mod custom_image;
 mod device;
 mod installer;
 mod manifest;
 mod memory;
+mod network;
+mod network_log;
+mod portal;
+mod portal_install;
+mod portal_wifi;
 mod qr;
+mod status_display;
 mod ui;
 mod update;
+mod wifi;
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
@@ -64,6 +72,30 @@ struct Args {
 
     #[arg(long)]
     test_proxy_setup: bool,
+
+    /// Let initramfs finish wired networking before fetching the online catalog.
+    #[arg(long, hide = true)]
+    defer_startup_catalog: bool,
+
+    /// Print the local board's setup SSID without starting the installer.
+    #[arg(long, hide = true)]
+    ap_ssid: bool,
+
+    /// Serve the board's local onboarding portal.
+    #[arg(long, hide = true)]
+    serve_portal: bool,
+
+    /// Run the initramfs network clock helper.
+    #[arg(long, hide = true)]
+    sync_network_clock: bool,
+
+    /// Run the optional OLED service (normally started by initramfs).
+    #[arg(long, hide = true)]
+    status_display: bool,
+
+    /// Stop the optional OLED service and erase its display before reboot.
+    #[arg(long, hide = true, conflicts_with = "status_display")]
+    clear_status_display: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
@@ -75,6 +107,12 @@ enum CliRunMode {
 impl Args {
     fn write_allowed(&self) -> bool {
         !self.no_allow_write && (self.allow_write || self.mode == CliRunMode::Live)
+    }
+
+    fn defers_catalog(&self) -> bool {
+        self.defer_startup_catalog
+            && !self.test_proxy_setup
+            && manifest::is_remote_source(&self.manifest)
     }
 }
 
@@ -89,10 +127,29 @@ impl From<CliRunMode> for RunMode {
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    if args.ap_ssid || args.serve_portal {
+        let board = board::detect_board(args.mode.into(), &manifest::fallback_catalog());
+        if args.ap_ssid {
+            println!("{}", board.setup_ssid());
+            return Ok(());
+        }
+        return portal::serve(board, args);
+    }
+    if args.sync_network_clock {
+        return clock::synchronize();
+    }
+    if args.clear_status_display {
+        return status_display::prepare_reboot();
+    }
+    if args.status_display {
+        return status_display::run();
+    }
     let run_mode = RunMode::from(args.mode);
+    let mut status_display = status_display::StatusPublisher::start(run_mode);
     let serial_ui = args.serial_ui;
     let use_alt_screen = !args.no_alt_screen;
     let test_proxy_setup = args.test_proxy_setup;
+    let defer_startup_catalog = args.defers_catalog();
     let (catalog, warning) = load_startup_catalog(&args)?;
     let board = board::detect_board(run_mode, &catalog);
     let devices = device::list_devices(DeviceMode::from(run_mode), args.target.as_deref())
@@ -109,20 +166,23 @@ fn main() -> anyhow::Result<()> {
     );
     if test_proxy_setup {
         app.start_proxy_setup_test(proxy_setup_test_warning());
+    } else if defer_startup_catalog {
+        app.defer_startup_catalog();
     }
+    status_display.update(&app);
 
     if serial_ui {
-        return run_serial_app(app);
+        return run_serial_app(app, status_display);
     }
 
     let mut terminal = setup_terminal(use_alt_screen)?;
-    let app_result = run_app(&mut terminal, app);
+    let app_result = run_app(&mut terminal, app, status_display);
     restore_terminal(&mut terminal, use_alt_screen)?;
     app_result
 }
 
 fn load_startup_catalog(args: &Args) -> anyhow::Result<(manifest::Catalog, Option<String>)> {
-    if args.test_proxy_setup {
+    if args.test_proxy_setup || args.defers_catalog() {
         return Ok((manifest::fallback_catalog(), None));
     }
 
@@ -175,6 +235,127 @@ mod tests {
         let args = Args::parse_from(["tobi", "--mode", "mock", "--test-proxy-setup"]);
         assert_eq!(args.mode, CliRunMode::Mock);
         assert!(args.test_proxy_setup);
+    }
+
+    #[test]
+    fn initramfs_defers_remote_catalog_without_deferring_local_manifests() {
+        let remote = Args::parse_from(["tobi", "--defer-startup-catalog", "--manifest", "http://"]);
+        let (catalog, warning) = load_startup_catalog(&remote).unwrap();
+        assert!(remote.defers_catalog());
+        assert!(catalog.images.is_empty());
+        assert!(warning.is_none());
+
+        let source = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(source.path(), include_bytes!("../../catalog.json")).unwrap();
+        let local = Args::parse_from([
+            "tobi",
+            "--defer-startup-catalog",
+            "--manifest",
+            source.path().to_str().unwrap(),
+        ]);
+        let (catalog, warning) = load_startup_catalog(&local).unwrap();
+        assert!(!local.defers_catalog());
+        assert!(!catalog.images.is_empty());
+        assert!(warning.is_none());
+    }
+
+    #[test]
+    fn serial_offline_os_list_offers_time_setup_without_a_proxy_form() {
+        let catalog = manifest::fallback_catalog();
+        let board = board::detect_board(RunMode::Mock, &catalog);
+        let mut app = App::new(
+            catalog,
+            board,
+            Vec::new(),
+            RunMode::Mock,
+            false,
+            "https://example.invalid/catalog.json".to_string(),
+            None,
+            None,
+        );
+        app.defer_startup_catalog();
+        assert!(!serial_handle_command(&mut app, ""));
+        let mut output = Vec::new();
+        serial_render_to(&app, &mut output).unwrap();
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .contains("set UTC time and retry the catalog")
+        );
+        assert!(!serial_handle_command(&mut app, "T"));
+        let mut output = Vec::new();
+        serial_render_to(&app, &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("=== TOBI Set UTC Time ==="));
+        assert!(output.contains("YYYY-MM-DD HH:MM:SS"));
+        assert!(!output.contains("Proxy mode"));
+        assert!(!serial_handle_command(&mut app, "b"));
+        assert_eq!(app.screen(), Screen::ImageSelect);
+    }
+
+    #[test]
+    fn serial_offline_diagnostics_and_proxy_setup_survive_warning_dismissal() {
+        let catalog = manifest::fallback_catalog();
+        let board = board::detect_board(RunMode::Mock, &catalog);
+        let mut app = App::new(
+            catalog,
+            board,
+            Vec::new(),
+            RunMode::Mock,
+            false,
+            "https://example.invalid/catalog.json".to_string(),
+            None,
+            Some("Catalog access failed".to_string()),
+        );
+        let mut output = Vec::new();
+        serial_render_to(&app, &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains(&format!("IP: {}", app.system_status().ip)));
+        assert!(output.contains("Ethernet:"));
+        assert!(output.contains("Proxy:"));
+        assert!(output.contains("Catalog: unavailable (local images only)"));
+        assert!(output.contains("WARNING:"));
+
+        serial_handle_command(&mut app, "L");
+        assert!(app.network_log().is_some());
+        assert!(app.has_warning());
+        let mut log_output = Vec::new();
+        serial_render_to(&app, &mut log_output).unwrap();
+        let log_output = String::from_utf8(log_output).unwrap();
+        assert!(log_output.contains("Live network diagnostics"));
+        assert!(log_output.contains("Boot network log:"));
+        assert!(log_output.contains("Enter returns to TOBI"));
+        assert!(!log_output.contains("Press Enter to choose an image"));
+        serial_handle_command(&mut app, "");
+        assert!(app.network_log().is_none());
+        assert!(app.has_warning());
+        assert_eq!(app.screen(), Screen::Welcome);
+
+        serial_handle_command(&mut app, "");
+        assert_eq!(app.screen(), Screen::Welcome);
+        assert!(!app.has_warning());
+        serial_handle_command(&mut app, "P");
+        assert_eq!(app.screen(), Screen::ProxyConfig);
+        serial_handle_command(&mut app, "cancel");
+        assert_eq!(app.screen(), Screen::ImageSelect);
+        serial_handle_command(&mut app, "P");
+        assert_eq!(app.screen(), Screen::ImageSelect);
+
+        let mut output = Vec::new();
+        serial_render_to(&app, &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("Catalog: unavailable (local images only)"));
+        assert!(output.contains("PROXY to configure proxy"));
+        assert!(!output.contains("WARNING:"));
+        serial_handle_command(&mut app, "PROXY");
+        assert_eq!(app.screen(), Screen::ProxyConfig);
+        serial_handle_command(&mut app, "L");
+        assert!(app.network_log().is_some());
+        assert!(!serial_handle_command(&mut app, "reload"));
+        assert!(app.network_log().is_some());
+        serial_handle_command(&mut app, "back");
+        assert_eq!(app.screen(), Screen::ProxyConfig);
+        assert!(serial_handle_command(&mut app, "quit"));
     }
 
     pub(crate) fn update_prompt_app() -> App {
@@ -361,12 +542,16 @@ fn restore_terminal(
 fn run_app(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     mut app: App,
+    mut status_display: status_display::StatusPublisher,
 ) -> anyhow::Result<()> {
     let mut boot_guide_qr_visible = false;
     loop {
         app.poll_install_events();
+        app.poll_wifi();
+        app.poll_startup_catalog();
         app.tick_runner();
         app.refresh_system_status_if_due();
+        status_display.update(&app);
         app.auto_reboot_if_due();
         if app.boot_guide().is_none() {
             boot_guide_qr_visible = false;
@@ -374,7 +559,7 @@ fn run_app(
         terminal.draw(|frame| {
             let area = frame.area();
             app.set_terminal_size(area.width, area.height);
-            if boot_guide_qr_visible {
+            if boot_guide_qr_visible && app.network_log().is_none() {
                 ui::render_boot_guide_qr(frame, &app);
             } else {
                 ui::render(frame, &app);
@@ -386,6 +571,69 @@ fn run_app(
                 continue;
             };
             if key.kind != KeyEventKind::Press {
+                continue;
+            }
+
+            if key.code == KeyCode::F(2)
+                || (matches!(key.code, KeyCode::Char('l') | KeyCode::Char('L'))
+                    && (app.network_log().is_some()
+                        || !matches!(app.screen(), Screen::ProxyConfig | Screen::WifiConfig)))
+            {
+                if app.network_log().is_some() {
+                    app.close_network_log();
+                } else {
+                    app.open_network_log();
+                }
+                continue;
+            }
+            if app.network_log().is_some() {
+                match key.code {
+                    KeyCode::Enter | KeyCode::Esc => app.close_network_log(),
+                    KeyCode::Up => app.scroll_network_log(-1, 0),
+                    KeyCode::Down => app.scroll_network_log(1, 0),
+                    KeyCode::PageUp => app.scroll_network_log(-20, 0),
+                    KeyCode::PageDown => app.scroll_network_log(20, 0),
+                    KeyCode::Left => app.scroll_network_log(0, -10),
+                    KeyCode::Right => app.scroll_network_log(0, 10),
+                    KeyCode::Home => app.jump_network_log(false),
+                    KeyCode::End => app.jump_network_log(true),
+                    KeyCode::Char('r') | KeyCode::Char('R') => app.open_network_log(),
+                    KeyCode::Char('q') | KeyCode::Char('Q') if app.can_quit() => return Ok(()),
+                    _ => {}
+                }
+                continue;
+            }
+
+            if app.screen() == Screen::WifiConfig {
+                if !app.wifi_busy() {
+                    match app.wifi_config_field() {
+                        app::WifiConfigField::Networks => match key.code {
+                            KeyCode::Up => app.move_wifi_network(false),
+                            KeyCode::Down => app.move_wifi_network(true),
+                            KeyCode::Enter => app.submit_wifi_config(),
+                            KeyCode::Char('r') | KeyCode::Char('R') => app.rescan_wifi(),
+                            KeyCode::Char('m') | KeyCode::Char('M') => app.start_manual_wifi(),
+                            KeyCode::Esc | KeyCode::Backspace => app.back_wifi_config(),
+                            _ => {}
+                        },
+                        app::WifiConfigField::Ssid | app::WifiConfigField::Password => {
+                            match key.code {
+                                KeyCode::Enter => app.submit_wifi_config(),
+                                KeyCode::Esc => app.back_wifi_config(),
+                                KeyCode::Tab | KeyCode::BackTab => app.next_wifi_field(),
+                                KeyCode::Backspace => app.wifi_backspace(),
+                                KeyCode::Char(ch)
+                                    if !key.modifiers.intersects(
+                                        event::KeyModifiers::CONTROL | event::KeyModifiers::ALT,
+                                    ) =>
+                                {
+                                    app.wifi_push(ch)
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
                 continue;
             }
 
@@ -407,10 +655,18 @@ fn run_app(
                 KeyCode::Char('q') | KeyCode::Char('Q') if app.can_quit() => {
                     return Ok(());
                 }
-                KeyCode::Char('c') if key.modifiers.contains(event::KeyModifiers::CONTROL) => {
+                KeyCode::Char('c')
+                    if key.modifiers.contains(event::KeyModifiers::CONTROL) && app.can_quit() =>
+                {
                     return Ok(());
                 }
                 _ if boot_guide_qr_visible => {}
+                KeyCode::Char('t') | KeyCode::Char('T') if app.can_configure_catalog_time() => {
+                    app.start_catalog_time_config();
+                }
+                KeyCode::Char('w') | KeyCode::Char('W') if app.can_configure_wifi() => {
+                    app.start_wifi_config();
+                }
                 _ if app.has_warning() => match key.code {
                     KeyCode::Enter | KeyCode::Esc => app.dismiss_warning(),
                     KeyCode::Char('p') | KeyCode::Char('P') => app.start_proxy_config(),
@@ -426,6 +682,9 @@ fn run_app(
                     KeyCode::Char(ch) => app.proxy_push(ch),
                     _ => {}
                 },
+                KeyCode::Char('p') | KeyCode::Char('P') if app.can_configure_proxy() => {
+                    app.start_proxy_config();
+                }
                 _ if app.screen() == Screen::UpdatePrompt => match key.code {
                     KeyCode::Enter => app.activate_selected(),
                     KeyCode::Char('i') | KeyCode::Char('I') => app.install_update(),
@@ -470,7 +729,10 @@ fn run_app(
     }
 }
 
-fn run_serial_app(mut app: App) -> anyhow::Result<()> {
+fn run_serial_app(
+    mut app: App,
+    mut status_display: status_display::StatusPublisher,
+) -> anyhow::Result<()> {
     let (tx, rx) = mpsc::channel::<String>();
     thread::spawn(move || {
         let stdin = io::stdin();
@@ -484,27 +746,49 @@ fn run_serial_app(mut app: App) -> anyhow::Result<()> {
         }
     });
 
+    let mut echo = SerialInputEcho::default();
+    let mut wifi_available = app.can_configure_wifi();
     serial_render(&app)?;
     let mut last_render = Instant::now();
 
     loop {
         let previous_screen = app.screen();
+        let previous_catalog_status = app.catalog_status();
+        let wifi_was_busy = app.wifi_busy();
+        let previous_wifi_status = wifi_was_busy.then(|| app.status().to_string());
         app.poll_install_events();
-        app.refresh_system_status_if_due();
+        app.poll_wifi();
+        app.poll_startup_catalog();
+        let wifi_available_now = app.can_configure_wifi();
+        let network_changed = app.refresh_system_status_if_due();
+        status_display.update(&app);
         app.auto_reboot_if_due();
 
         let installing = app.screen() == Screen::Installing;
-        if app.screen() != previous_screen
-            || (installing && last_render.elapsed() >= Duration::from_secs(1))
+        if app.network_log().is_none()
+            && (app.screen() != previous_screen
+                || app.catalog_status() != previous_catalog_status
+                || app.wifi_busy() != wifi_was_busy
+                || previous_wifi_status
+                    .as_deref()
+                    .is_some_and(|previous| app.status() != previous)
+                || (network_changed && matches!(app.screen(), Screen::Welcome | Screen::ImageSelect))
+                || wifi_available != wifi_available_now
+                || (installing && last_render.elapsed() >= Duration::from_secs(1)))
         {
+            echo.set_hidden(serial_wifi_password_prompt(&app))?;
             serial_render(&app)?;
             last_render = Instant::now();
         }
 
+        wifi_available = wifi_available_now;
         while let Ok(line) = rx.try_recv() {
+            let line = zeroize::Zeroizing::new(line);
             if serial_handle_command(&mut app, &line) {
                 return Ok(());
             }
+            wifi_available = app.can_configure_wifi();
+            echo.set_hidden(serial_wifi_password_prompt(&app))?;
             serial_render(&app)?;
             last_render = Instant::now();
         }
@@ -513,7 +797,83 @@ fn run_serial_app(mut app: App) -> anyhow::Result<()> {
     }
 }
 
+fn serial_wifi_password_prompt(app: &App) -> bool {
+    app.screen() == Screen::WifiConfig && app.wifi_config_field() == app::WifiConfigField::Password
+}
+
+#[derive(Default)]
+struct SerialInputEcho {
+    saved: Option<libc::termios>,
+}
+
+impl SerialInputEcho {
+    fn set_hidden(&mut self, hidden: bool) -> io::Result<()> {
+        if hidden == self.saved.is_some() || !io::stdin().is_terminal() {
+            return Ok(());
+        }
+        if !hidden {
+            return self.restore();
+        }
+        let mut settings = std::mem::MaybeUninit::uninit();
+        if unsafe { libc::tcgetattr(libc::STDIN_FILENO, settings.as_mut_ptr()) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        let original = unsafe { settings.assume_init() };
+        let mut hidden = original;
+        // Keep canonical line input. Catch Ctrl-C as input so the guard can
+        // restore the previous terminal settings before returning to TOBI.
+        hidden.c_lflag &= !(libc::ECHO | libc::ECHONL | libc::ISIG);
+        Self::apply(&hidden)?;
+        self.saved = Some(original);
+        Ok(())
+    }
+
+    fn apply(settings: &libc::termios) -> io::Result<()> {
+        if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, settings) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn restore(&mut self) -> io::Result<()> {
+        if let Some(original) = self.saved.as_ref() {
+            Self::apply(original)?;
+            self.saved = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for SerialInputEcho {
+    fn drop(&mut self) {
+        let _ = self.restore();
+    }
+}
+
 fn serial_handle_command(app: &mut App, line: &str) -> bool {
+    if app.screen() == Screen::WifiConfig {
+        if line == "/cancel" || line == "\x1b" || line.contains('\x03') {
+            app.back_wifi_config();
+        } else if app.wifi_config_field() == app::WifiConfigField::Networks {
+            match line.trim().to_ascii_lowercase().as_str() {
+                "" | "enter" => app.submit_wifi_config(),
+                "r" | "rescan" => app.rescan_wifi(),
+                "m" | "manual" => app.start_manual_wifi(),
+                "n" | "next" => app.move_wifi_network(true),
+                "p" | "previous" => app.move_wifi_network(false),
+                number => {
+                    if let Some(index) = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1))
+                    {
+                        app.select_wifi_network(index);
+                    }
+                }
+            }
+        } else {
+            app.set_serial_wifi_input(line);
+        }
+        return false;
+    }
+
     let command = line.trim();
     let lower = command.to_ascii_lowercase();
 
@@ -521,12 +881,43 @@ fn serial_handle_command(app: &mut App, line: &str) -> bool {
         return true;
     }
 
+    if lower == "l" {
+        app.open_network_log();
+        return false;
+    }
+    if app.network_log().is_some() {
+        match lower.as_str() {
+            "" | "enter" | "back" | "close" | "cancel" => app.close_network_log(),
+            "r" | "refresh" | "reload" => app.open_network_log(),
+            _ => {}
+        }
+        return false;
+    }
+
+    if app.can_configure_catalog_time() && matches!(lower.as_str(), "t" | "time") {
+        app.start_catalog_time_config();
+        return false;
+    }
+
+    if app.can_configure_wifi() && matches!(lower.as_str(), "w" | "wifi" | "wi-fi") {
+        app.start_wifi_config();
+        return false;
+    }
+
     if app.has_warning() {
-        if lower == "p" {
+        if matches!(lower.as_str(), "p" | "proxy" | "configure proxy") {
             app.start_proxy_config();
         } else {
             app.dismiss_warning();
         }
+        return false;
+    }
+
+    if app.can_configure_proxy()
+        && (matches!(lower.as_str(), "proxy" | "configure proxy")
+            || (app.screen() == Screen::Welcome && lower == "p"))
+    {
+        app.start_proxy_config();
         return false;
     }
 
@@ -588,12 +979,26 @@ fn serial_handle_command(app: &mut App, line: &str) -> bool {
             _ => {}
         },
         Screen::ProxyConfig => serial_handle_proxy_config_command(app, command, &lower),
+        Screen::WifiConfig => unreachable!("Wi-Fi input is handled before command parsing"),
     }
 
     false
 }
 
 fn serial_handle_proxy_config_command(app: &mut App, command: &str, lower: &str) {
+    if app.catalog_time_only() {
+        match lower {
+            "b" | "back" | "esc" | "cancel" => app.cancel_proxy_config(),
+            _ if app.catalog_retry_in_progress() => {}
+            "" | "enter" => app.submit_proxy_config(),
+            _ => {
+                let time = command.strip_prefix("time ").unwrap_or(command);
+                app.set_proxy_time_input(time.to_string());
+                app.submit_proxy_config();
+            }
+        }
+        return;
+    }
     if let Some(time) = command.strip_prefix("time ") {
         app.set_proxy_time_input(time.trim().to_string());
         app.submit_proxy_config();
@@ -680,7 +1085,56 @@ fn serial_render(app: &App) -> anyhow::Result<()> {
 }
 
 fn serial_render_to(app: &App, out: &mut impl Write) -> anyhow::Result<()> {
-    write!(out, "\r\n\r\n=== TOBI {:?} ===\r\n", app.screen())?;
+    if app.screen() == Screen::ProxyConfig && app.catalog_time_only() {
+        write!(out, "\r\n\r\n=== TOBI Set UTC Time ===\r\n")?;
+    } else {
+        write!(out, "\r\n\r\n=== TOBI {:?} ===\r\n", app.screen())?;
+    }
+    if let Some(log) = app.network_log() {
+        write!(out, "Network log (live readings and boot history):\r\n")?;
+        for line in log.text.lines() {
+            write!(out, "{line}\r\n")?;
+        }
+        write!(
+            out,
+            "\r\nEnter returns to TOBI | L/R refreshes | Q quits when idle\r\n"
+        )?;
+        out.flush()?;
+        return Ok(());
+    }
+    write!(
+        out,
+        "Time: {}\r\nIP: {}\r\nEthernet: {}\r\nProxy: {}\r\nCatalog: {}\r\n",
+        app.system_status().time,
+        app.system_status().ip,
+        app.system_status().ethernet,
+        app.proxy_status(),
+        app.catalog_status(),
+    )?;
+    if let Some(address) = app.station_address() {
+        write!(out, "Wi-Fi address: http://{address}/\r\n")?;
+    }
+    if app.screen() == Screen::Welcome
+        && let Some(ap) = app.setup_ap()
+    {
+        write!(
+            out,
+            "Setup Wi-Fi: {} (open)\r\nPortal: http://{}/\r\n",
+            ap.ssid, ap.address
+        )?;
+    }
+    if let Some(path) = app.network_log_path() {
+        write!(out, "Network log: {path}\r\n")?;
+    }
+    if app.screen() != Screen::WifiConfig {
+        write!(out, "L: print network diagnostics here | Enter returns\r\n")?;
+    }
+    if app.can_configure_wifi() {
+        write!(out, "W: configure Wi-Fi\r\n")?;
+    }
+    if app.can_configure_catalog_time() {
+        write!(out, "T: set UTC time and retry the catalog\r\n")?;
+    }
 
     if app.has_warning() {
         let warning = app.warning().unwrap_or_default();
@@ -696,7 +1150,10 @@ fn serial_render_to(app: &App, out: &mut impl Write) -> anyhow::Result<()> {
     write!(out, "Status: {}\r\n", app.status())?;
     match app.screen() {
         Screen::Welcome => {
-            write!(out, "\r\nPress Enter to choose an image, or Q to quit.\r\n")?;
+            write!(
+                out,
+                "\r\nPress Enter to choose an image, P to configure proxy, or Q to quit.\r\n"
+            )?;
         }
         Screen::UpdatePrompt => {
             if let Some(image) = app.update_image() {
@@ -761,7 +1218,7 @@ fn serial_render_to(app: &App, out: &mut impl Write) -> anyhow::Result<()> {
             }
             write!(
                 out,
-                "\r\nType a number, Enter to select, N/P to move, R to rescan, Q to quit.\r\n"
+                "\r\nType a number, Enter to select, N/P to move, R to rescan, PROXY to configure proxy, Q to quit.\r\n"
             )?;
         }
         Screen::CustomImageSelect => {
@@ -858,13 +1315,67 @@ fn serial_render_to(app: &App, out: &mut impl Write) -> anyhow::Result<()> {
                 )?;
             }
         }
+        Screen::WifiConfig => {
+            if !app.wifi_busy() {
+                match app.wifi_config_field() {
+                    app::WifiConfigField::Networks => {
+                        for (index, network) in app.wifi_networks().iter().enumerate() {
+                            let selected = if index == app.wifi_network_index() {
+                                ">"
+                            } else {
+                                " "
+                            };
+                            write!(
+                                out,
+                                "{selected} {:2}. {} | {} | {} dBm\r\n",
+                                index + 1,
+                                network.ssid,
+                                network.security.label(),
+                                network.signal_dbm,
+                            )?;
+                        }
+                        write!(
+                            out,
+                            "\r\nType a number to select, R to rescan, or M to enter an SSID manually.\r\n"
+                        )?;
+                        write!(out, "{}\r\n", wifi::CAPTIVE_PORTAL_NOTE)?;
+                    }
+                    app::WifiConfigField::Ssid => {
+                        write!(out, "\r\nEnter the network name (SSID).\r\n")?;
+                    }
+                    app::WifiConfigField::Password => {
+                        write!(
+                            out,
+                            "\r\nSSID: {}\r\nEnter the Wi-Fi password. Input is hidden.\r\n",
+                            app.wifi_ssid()
+                        )?;
+                        if !app.wifi_password_required() {
+                            write!(out, "Leave blank for an open network.\r\n")?;
+                        }
+                    }
+                }
+                write!(out, "Type /cancel to go back.\r\n")?;
+            }
+        }
+        Screen::ProxyConfig if app.catalog_time_only() => {
+            if let Some(warning) = app.warning() {
+                write!(out, "\r\n{warning}\r\n")?;
+            }
+            if !app.catalog_retry_in_progress() {
+                write!(
+                    out,
+                    "\r\nType UTC time as YYYY-MM-DD HH:MM:SS to retry the catalog.\r\n"
+                )?;
+            }
+            write!(out, "Type B to return to the OS list.\r\n")?;
+        }
         Screen::ProxyConfig => {
             if let Some(warning) = app.warning() {
                 write!(out, "\r\nCatalog load failed:\r\n{}\r\n", warning)?;
             }
             write!(
                 out,
-                "\r\nUTC time: [{}]\r\nProxy mode: {}\r\nProxy: [{}]\r\n",
+                "\r\nUTC time: [{}]\r\nProxy mode: {}\r\nSelected proxy: [{}]\r\n",
                 serial_input_display(app.proxy_time_input(), 19),
                 match app.proxy_mode() {
                     app::ProxyMode::Ti => "TI proxy",

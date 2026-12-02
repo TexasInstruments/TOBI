@@ -1,0 +1,34 @@
+#!/bin/sh
+
+clock_is_plausible() {
+    year=$(date -u +%Y 2>/dev/null) || return 1
+    [ "$year" -ge 2024 ] 2>/dev/null
+}
+
+command -v timeout >/dev/null 2>&1 && command -v flock >/dev/null 2>&1 || exit 1
+
+# Wired startup and multiple TOBI consoles share the same system clock.
+exec 9>/run/tobi-clock.lock || exit 1
+flock -w 16 9 || exit 1
+clock_ready=/run/tobi-clock-ready
+[ -f "$clock_ready" ] && clock_is_plausible && exit 0
+
+echo "Synchronizing UTC from the network."
+if timeout -k 1 6 /usr/bin/tobi --sync-network-clock 9>&- && clock_is_plausible; then
+    : >"$clock_ready" || exit 1
+    echo "Clock synchronized via NTP."
+    exit 0
+fi
+
+if command -v rdate >/dev/null 2>&1; then
+    for server in time.nist.gov time-a-g.nist.gov time-b-g.nist.gov; do
+        if timeout -k 1 3 rdate -s "$server" 9>&- && clock_is_plausible; then
+            : >"$clock_ready" || exit 1
+            echo "Clock synchronized via $server."
+            exit 0
+        fi
+    done
+fi
+
+echo "Clock not synchronized. HTTPS downloads may need the UTC time set manually."
+exit 1

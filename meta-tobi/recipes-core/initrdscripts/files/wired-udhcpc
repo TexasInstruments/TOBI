@@ -1,0 +1,40 @@
+#!/bin/sh
+set -f
+case "${interface:-}" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*|lo|wl*|p2p-*|tobi-ap*) exit 1 ;; esac
+if [ -d "/sys/class/net/$interface/wireless" ] || [ -d "/sys/class/net/$interface/phy80211" ]; then exit 1; fi
+state=/run/tobi-wired
+mkdir -p "$state" || exit 1
+previous=
+IFS= read -r previous 2>/dev/null <"$state/address.$interface" || :
+
+clear_old_address() {
+    [ -z "$previous" ] || ip -4 addr del "$previous" dev "$interface" 2>/dev/null || :
+}
+
+case "$1" in
+    deconfig)
+        ip -4 route flush default dev "$interface" proto dhcp 2>/dev/null || :
+        clear_old_address
+        [ -z "$previous" ] || echo "$interface: released IPv4 $previous." >>/run/tobi-network.log
+        rm -f "$state/address.$interface"
+        ;;
+    bound|renew)
+        [ -n "${ip:-}" ] && [ -n "${mask:-}" ] || exit 1
+        [ "$previous" = "$ip/$mask" ] || clear_old_address
+        ip -4 addr replace "$ip/$mask" broadcast + dev "$interface" || exit 1
+        [ "$previous" = "$ip/$mask" ] || echo "$interface: DHCP assigned IPv4 $ip/$mask." >>/run/tobi-network.log
+        printf '%s\n' "$ip/$mask" >"$state/address.$interface"
+        # Distinct metrics let multiple Ethernet interfaces retain a default.
+        IFS= read -r index <"/sys/class/net/$interface/ifindex" || exit 1
+        metric=$((10 + index))
+        has_gateway=
+        for gateway in ${router:-}; do
+            ip -4 route replace default via "$gateway" dev "$interface" proto dhcp metric "$metric" || continue
+            has_gateway=1
+            break
+        done
+        [ -n "$has_gateway" ] || ip -4 route flush default dev "$interface" proto dhcp
+        ;;
+    *) exit 0 ;;
+esac
+exec /usr/share/tobi/dhcp-resolver wired "$1"

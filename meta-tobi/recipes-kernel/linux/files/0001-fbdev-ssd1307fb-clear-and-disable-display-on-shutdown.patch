@@ -1,0 +1,43 @@
+From: TOBI maintainers <tobi-builder@example.invalid>
+Subject: [PATCH] fbdev: ssd1307fb: clear and disable display on shutdown
+
+Warm reboot can leave the OLED controller powered with the last installer
+frame visible. Clear its framebuffer and controller RAM and turn the panel
+off while the I2C bus is still available during device shutdown.
+
+Upstream-Status: Pending
+Signed-off-by: TOBI maintainers <tobi-builder@example.invalid>
+---
+ drivers/video/fbdev/ssd1307fb.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/drivers/video/fbdev/ssd1307fb.c b/drivers/video/fbdev/ssd1307fb.c
+--- a/drivers/video/fbdev/ssd1307fb.c
++++ b/drivers/video/fbdev/ssd1307fb.c
+@@ -783,6 +783,18 @@ static void ssd1307fb_remove(struct i2c_client *client)
+ 	framebuffer_release(info);
+ }
+ 
++static void ssd1307fb_shutdown(struct i2c_client *client)
++{
++	struct fb_info *info = i2c_get_clientdata(client);
++	struct ssd1307fb_par *par = info->par;
++
++	/* Keep a stale frame off the powered panel across warm reboot. */
++	cancel_delayed_work_sync(&info->deferred_work);
++	ssd1307fb_write_cmd(par->client, SSD1307FB_DISPLAY_OFF);
++	memset(info->screen_buffer, 0, info->fix.smem_len);
++	ssd1307fb_update_display(par);
++}
++
+ static const struct i2c_device_id ssd1307fb_i2c_id[] = {
+ 	{ "ssd1305fb" },
+ 	{ "ssd1306fb" },
+@@ -795,6 +807,7 @@ MODULE_DEVICE_TABLE(i2c, ssd1307fb_i2c_id);
+ static struct i2c_driver ssd1307fb_driver = {
+ 	.probe = ssd1307fb_probe,
+ 	.remove = ssd1307fb_remove,
++	.shutdown = ssd1307fb_shutdown,
+ 	.id_table = ssd1307fb_i2c_id,
+ 	.driver = {
+ 		.name = "ssd1307fb",

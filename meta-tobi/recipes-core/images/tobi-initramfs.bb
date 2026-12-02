@@ -14,19 +14,32 @@ PACKAGE_INSTALL = "\
     base-passwd \
     busybox \
     ca-certificates \
+    dnsmasq \
     dosfstools \
     e2fsprogs \
+    hostapd \
     iproute2 \
+    iptables \
+    iptables-module-xt-ct \
+    iptables-module-xt-nat \
+    iptables-module-xt-tcp \
+    iw \
     kmod \
     kernel-modules \
     mmc-utils \
     parted \
     tobi-initramfs-init \
     tobi-prebuilt \
+    tobi-web-portal \
     util-linux \
+    wireless-regdb-static \
+    wpa-supplicant \
     xz \
     zstd \
 "
+
+# Use TI's matching CC33xx firmware for the AM62L EVM's optional M.2 card.
+PACKAGE_INSTALL:append:am62lxx-evm = " cc33xx-fw"
 
 IMAGE_ROOTFS_SIZE = "65536"
 

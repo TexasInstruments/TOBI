@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="640" viewBox="0 0 1000 640">
+  <title>Using the TMDS62LEVM USB serial console</title>
+  <desc>A host data cable plugs into the upper Micro-B connector J7. Open the first FTDI port at 115200 baud, 8N1, with flow control off. Plug the powered USB-C cable into J17. LD8, LD5 and LD6 light up as the plug seats and stay on. LD9 blinks once Linux starts.</desc>
+  <defs>
+    <linearGradient id="microBoot" x2="0" y2="1">
+      <stop stop-color="#354f59"/><stop offset=".18" stop-color="#698c95"/><stop offset=".45" stop-color="#567a85"/>
+      <stop offset=".84" stop-color="#476672"/><stop offset="1" stop-color="#2f454f"/>
+    </linearGradient>
+    <linearGradient id="wireBlack" x2="0" y2="1">
+      <stop stop-color="#22282a"/><stop offset=".28" stop-color="#525b5c"/><stop offset=".57" stop-color="#343c3d"/><stop offset="1" stop-color="#151b1c"/>
+    </linearGradient>
+    <linearGradient id="bootBlack" x2="0" y2="1">
+      <stop stop-color="#242a2a"/><stop offset=".15" stop-color="#535c5c"/><stop offset=".44" stop-color="#3e4849"/><stop offset=".85" stop-color="#353c3c"/><stop offset="1" stop-color="#1e2425"/>
+    </linearGradient>
+    <linearGradient id="plugMetal" x2="0" y2="1">
+      <stop stop-color="#737e81"/><stop offset=".18" stop-color="#c0c9c8"/><stop offset=".48" stop-color="#f1f4f1"/>
+      <stop offset=".78" stop-color="#abb7b6"/><stop offset="1" stop-color="#6e7a7c"/>
+    </linearGradient>
+    <filter id="cableShadow" x="-15%" y="-60%" width="135%" height="230%">
+      <feDropShadow dx="0" dy="3" stdDeviation="2.1" flood-color="#243331" flood-opacity=".20"/>
+    </filter>
+    <filter id="boardShadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#1a342b" flood-opacity=".17"/>
+    </filter>
+    <style>
+      text {font-family:Arial,Helvetica,sans-serif;}
+      .name {font-size:28px;font-weight:700;letter-spacing:-.7px;fill:#1e2526;}
+      .part {font-size:18px;fill:#465458;}
+      .leader {fill:none;stroke:#526368;stroke-width:1.6;stroke-linejoin:round;}
+      .pin {fill:white;stroke:#526368;stroke-width:2;}
+      .action {font-size:32px;font-weight:600;letter-spacing:-.55px;fill:white;}
+      .number {font-size:24px;font-weight:600;fill:white;text-anchor:middle;}
+    </style>
+  </defs>
+  <rect width="1000" height="640" fill="#fafbf9"/>
+  <!-- J7 is the upper Micro-B. Its lip is at (534, 260) in the 2000 x 1125 photograph. -->
+  <g aria-label="Micro-B data cable from the host computer">
+    <animateTransform attributeName="transform" type="translate" values="130 130.9;130 130.9;263 130.9;263 130.9"
+      keyTimes="0;.065;.242;1" calcMode="spline" keySplines="0 0 1 1;.42 0 .24 1;0 0 1 1" dur="12s" fill="freeze"/>
+    <g filter="url(#cableShadow)">
+      <path d="M-77 0C-132 0 -149 18 -211 18S-298 15 -356 13" fill="none" stroke="#254953" stroke-width="11" stroke-linecap="round"/>
+      <path d="M-77 -1C-132 -1 -149 17 -211 17S-298 14 -356 12" fill="none" stroke="#416b78" stroke-width="7.5" stroke-linecap="round"/>
+      <path d="M-77 -2.5C-132 -2.5 -149 15.5 -211 15.5S-298 12.5 -356 10.5" fill="none" stroke="#76979d" stroke-width="1.4"/>
+      <!-- Small, bevelled Micro-B shell with top retention hooks. -->
+      <path d="M-26 -9.3H-4.1L0 -7.1v14.2l-4.1 2.2H-26Z" fill="url(#plugMetal)" stroke="#6a777b" stroke-width=".95"/>
+      <path d="M-19 -7.3h14.2l3.3 1.1M-19 7.2h15" fill="none" stroke="#f0f4f3" stroke-width="1"/>
+      <path d="M-10 -5h3l1.3 1.8h-4.8zM-10 5h3l1.3 -1.8h-4.8z" fill="#617278"/>
+      <path d="M-87 -5.4L-67 -8v16l-20 -2.6z" fill="#45616a" stroke="#243c43"/>
+      <path d="M-82 -5.9v11.8m5 -12.4v13m5 -13.7v14.4" fill="none" stroke="#283e44" stroke-width="1.8"/>
+      <path d="M-20 -11.4q0 -1.6 -2 -1.6h-35q-4 0 -8 2.2L-71 -7v14l6 3.8q3.5 2.2 8 2.2h35q2 0 2 -1.6z" fill="url(#microBoot)" stroke="#29464e" stroke-width="1.15"/>
+      <path d="M-24 -10.7h-32q-4 0 -8 2.4M-23 10.6h-30" fill="none" stroke="#8da7ac" stroke-opacity=".65" stroke-width=".9"/>
+      <!-- Moulded USB trident identifies the data cable. -->
+      <g fill="#b0c1c2" stroke="#b0c1c2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-53 0h17M-49 0l3 -4h4M-46 0l4 4h4" stroke-width=".95" fill="none"/>
+        <circle cx="-53" cy="0" r="1.5"/><circle cx="-41.6" cy="-4" r=".8"/>
+        <path d="M-38.5 3.1h1.6v1.6h-1.6zM-36 -1.5l3 1.5-3 1.5z" stroke-width=".45"/>
+      </g>
+    </g>
+  </g>
+
+  <g aria-label="Powered USB-C cable" transform="translate(-8 423.5)">
+    <animateTransform id="insert-power" attributeName="transform" type="translate" begin="7.72s" dur="2s"
+      values="-8 423.5;258 423.5" keyTimes="0;1" calcMode="spline"
+      keySplines=".42 0 .24 1" fill="freeze"/>
+    <g filter="url(#cableShadow)">
+      <path d="M-86 0C-130 0 -155 1 -184 14S-259 34 -342 28" fill="none" stroke="#202727" stroke-width="15" stroke-linecap="round"/>
+      <path d="M-86 -1C-130 -1 -155 0 -184 13S-259 33 -342 27" fill="none" stroke="#394142" stroke-width="11" stroke-linecap="round"/>
+      <path d="M-86 -4C-130 -4 -155 -3 -184 10S-259 30 -342 24" fill="none" stroke="#626a69" opacity=".66" stroke-width="2"/>
+      <path d="M-25 -11.9H-3q3 0 3 2.8V9q0 2.9 -3 2.9h-22z" fill="url(#plugMetal)" stroke="#808d8e" stroke-width="1"/>
+      <path d="M-18 -9.8h15M-18 9.5H-4" stroke="#f5f7f5" fill="none" stroke-width="1"/>
+      <path d="M-96 -7.4l21 -3 -1 20.8 -20 -3.6z" fill="url(#wireBlack)" stroke="#2d3637"/>
+      <path d="M-89 -7.5l1.3 15M-84 -8.4l1.5 16.8" stroke="#242c2d" fill="none" stroke-width="1.4"/>
+      <path d="M-19 -14.2q0 -2.6 -3.5 -2.6H-64q-5 0 -8 2.6l-6.5 4.9v18.6L-72 14q3 2.7 8 2.7h41.5q3.5 0 3.5 -2.6z" fill="url(#bootBlack)" stroke="#232a29" stroke-width="1.15"/>
+      <path d="M-22 -13.5h-41q-6 0 -9 3.0M-22 13.2h-41" stroke="#86908d" opacity=".47" fill="none"/>
+      <rect x="-28" y="-15" width="2.3" height="30" rx="1" fill="#282e2e" opacity=".65"/>
+    </g>
+  </g>
+
+  <!-- Keep the photographed socket shells above the plug tips at full insertion. -->
+  <image href="tmds62levm-top.png" x="-28.976" y="-3.564" width="1034" height="581.625" filter="url(#boardShadow)"/>
+  <!-- The LED fade starts at the last plug position; absolute time also works when frames are sampled by seeking. -->
+  <g transform="translate(-28.976 -3.564) scale(.517)" aria-label="J17 power and board status LEDs">
+    <use href="tmds62levm-indicators.svg#ld8" opacity="0">
+      <animate id="power-on" attributeName="opacity" begin="9.72s" dur=".16s" from="0" to="1" fill="freeze"/>
+    </use>
+    <use href="tmds62levm-indicators.svg#ld5" opacity="0">
+      <animate attributeName="opacity" begin="power-on.begin+0.26s" dur=".16s" from="0" to="1" fill="freeze"/>
+    </use>
+    <use href="tmds62levm-indicators.svg#ld6" opacity="0">
+      <animate attributeName="opacity" begin="power-on.begin+0.52s" dur=".16s" from="0" to="1" fill="freeze"/>
+    </use>
+    <use href="tmds62levm-indicators.svg#ld9" opacity="0">
+      <animate attributeName="opacity" begin="power-on.begin+1.1s" dur="3s"
+        values="0;1;1;0;0;1;1;0;0;1;1" keyTimes="0;.08;.16;.23;.39;.47;.55;.62;.80;.88;1" fill="freeze"/>
+    </use>
+  </g>
+
+  <text x="32" y="48" font-size="20" font-weight="700" fill="#202729">TMDS62LEVM</text>
+  <text x="32" y="72" font-size="18" fill="#526064">Top view</text>
+
+  <g aria-label="USB serial connector J7">
+    <path class="leader" d="M148 190h40l63 -47"/>
+    <circle class="pin" cx="251" cy="143" r="3.5"/>
+    <text x="32" y="220" class="name">USB serial</text>
+    <text x="33" y="245" class="part">J7 · UART Micro-B</text>
+  </g>
+  <g aria-label="USB-C power connector J17">
+    <text x="32" y="331" class="name">USB-C power</text>
+    <text x="33" y="357" class="part">J17 · Power only</text>
+    <path class="leader" d="M147 372h65l39 39"/>
+    <circle class="pin" cx="251" cy="411" r="3.5"/>
+  </g>
+  <g aria-label="Host terminal settings" opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.315;.347;1" dur="12s" fill="freeze"/>
+    <text x="786" y="197" class="name">Host terminal</text>
+    <text x="787" y="231" class="part">First FTDI port</text>
+    <text x="787" y="256" class="part">SoC UART0</text>
+    <path d="M787 276h154" stroke="#ced6d5" stroke-width="1.5"/>
+    <text x="787" y="306" class="part">115200 baud</text>
+    <text x="787" y="331" class="part">8N1</text>
+    <text x="787" y="356" class="part">No flow control</text>
+  </g>
+  <rect y="554" width="1000" height="86" fill="#24292a"/>
+  <rect y="554" width="1000" height="3" fill="#b92529"/>
+  <g opacity="1">
+    <animate attributeName="opacity" values="1;1;0;0" keyTimes="0;.303;.317;1" dur="12s" fill="freeze"/>
+    <circle cx="55" cy="598" r="19.5" fill="none" stroke="#d0d5d3" stroke-width="1.5"/>
+    <text x="55" y="606" class="number">1</text>
+    <text x="95" y="608" class="action">Connect the host USB data cable to J7.</text>
+  </g>
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.317;.333;.606;.620;1" dur="12s" fill="freeze"/>
+    <circle cx="55" cy="598" r="19.5" fill="none" stroke="#d0d5d3" stroke-width="1.5"/>
+    <text x="55" y="606" class="number">2</text>
+    <text x="95" y="608" class="action">Open the first FTDI port on the host.</text>
+  </g>
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.620;.636;1" dur="12s" fill="freeze"/>
+    <animate attributeName="opacity" begin="power-on.begin+0.70s" dur=".18s" from="1" to="0" fill="freeze"/>
+    <circle cx="55" cy="598" r="19.5" fill="none" stroke="#d0d5d3" stroke-width="1.5"/>
+    <text x="55" y="606" class="number">3</text>
+    <text x="95" y="608" class="action">Plug the powered USB-C cable into J17.</text>
+  </g>
+  <g opacity="0" aria-label="Powered board">
+    <animate attributeName="opacity" begin="power-on.begin+0.88s" dur=".18s" from="0" to="1" fill="freeze"/>
+    <text x="32" y="591" class="action">LD8, LD5 and LD6 stay on.</text>
+    <text x="32" y="627" class="action">LD9 blinks once Linux starts.</text>
+  </g>
+</svg>

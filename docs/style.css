@@ -4,3 +4,29 @@
 @media(max-width:850px){.board-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.brand span{display:none}}
 @media(max-width:540px){:root{font-size:16px}main{padding:28px 20px}.header-inner{padding:16px 20px}.board-grid{grid-template-columns:1fr}.board-card{min-height:190px;padding:22px}.instructions{padding:22px 18px}.notice{padding:16px 18px}section{margin-bottom:34px}.recovery{padding:22px 18px}.header-inner>a:last-child{font-size:.75rem}th,td{padding:10px 7px}.page-end{gap:16px}}
 @media print{.site-header,.page-end,footer{display:none}main{max-width:none;padding:0}.notice{background:none}section{break-inside:avoid}.switch-diagram{max-width:650px}.board-card{break-inside:avoid}}
+
+.guide-links { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+
+/* The connection still and motion sequence share a frame. */
+.connection-guide { max-width: 900px; margin: 0 auto 44px; }
+.connection-guide h2 { margin-bottom: 8px; }
+.connection-guide figure { margin: 20px 0 0; }
+.connection-guide img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
+.connection-guide figcaption { max-width: none; margin-top: 12px; }
+.connection-controls { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.connection-controls button { font: inherit; font-size: .9rem; cursor: pointer; background: var(--green); color: white; border: 0; border-radius: 6px; padding: 10px 18px; min-height: 44px; }
+.connection-controls button:hover { background: var(--ink); }
+.connection-guide .steps { margin-top: 12px; }
+@media print { .connection-controls { display: none; } }
+
+.console-path { border: 1px solid var(--line); border-radius: 8px; margin-top: 10px; }
+.console-path summary { cursor: pointer; padding: 14px 18px; font-weight: 650; color: var(--green); }
+.console-path summary:focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
+.console-path[open] summary { border-bottom: 1px solid var(--line); background: var(--wash); }
+.console-body { padding: 0 18px 12px; }
+.console-body code { overflow-wrap: anywhere; }
+.led-checks dt { font-weight: 700; margin-top: 16px; }
+.led-checks dd { margin: 2px 0 0; }
+.board-credit { margin: -16px auto 36px; max-width: 900px; }
+#j19-power p { margin: 14px 0; }
+#j19-power img { max-width: 640px; }

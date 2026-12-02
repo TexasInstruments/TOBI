@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1125" viewBox="0 0 2000 1125">
+  <title>Green LEDs on the TMDS62LEVM with power applied at J17</title>
+  <!-- All positions include the transparent margin in the TI gallery photograph. -->
+  <defs>
+    <radialGradient id="green-light">
+      <stop stop-color="#f0ff9c" stop-opacity="1"/>
+      <stop offset=".28" stop-color="#c9ff61" stop-opacity=".94"/>
+      <stop offset=".52" stop-color="#84ff29" stop-opacity=".66"/>
+      <stop offset="1" stop-color="#73ff36" stop-opacity="0"/>
+    </radialGradient>
+    <g id="illumination">
+      <ellipse rx="16" ry="12" fill="url(#green-light)"/>
+      <rect x="-6.4" y="-2.6" width="12.8" height="5.2" rx="2" fill="#d3ff7a"/>
+      <rect x="-4.5" y="-1.4" width="9" height="2.8" rx="1.2" fill="#f3ffcd"/>
+    </g>
+    <g id="ld8" transform="translate(554 876)"><use href="#illumination"/></g>
+    <g id="ld5" transform="translate(642 778)"><use href="#illumination"/></g>
+    <g id="ld6" transform="translate(1079 849)"><use href="#illumination"/></g>
+    <g id="ld9" transform="translate(1095 907)"><use href="#illumination"/></g>
+  </defs>
+</svg>

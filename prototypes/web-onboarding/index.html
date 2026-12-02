@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#262626">
+  <title>Install an operating system | TOBI – Texas Instruments Out of Box Installer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="portal.css">
+  <script src="board-context.js" defer></script>
+  <script src="live-proxy.js" defer></script>
+  <script src="live-installer.js" defer></script>
+  <script src="live-network.js" defer></script>
+  <script src="portal.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="wifi" viewBox="0 0 24 24"><path d="M2 8.6a15.8 15.8 0 0 1 20 0M5.5 12.2a10.8 10.8 0 0 1 13 0M9.1 15.7a5.1 5.1 0 0 1 5.8 0"/><circle cx="12" cy="19" r="1.3" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 8a8.5 8.5 0 0 0-14.3-2L3 9m0-5v5h5m-4 7a8.5 8.5 0 0 0 14.3 2l2.7-3m0 5v-5h-5"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="ethernet" viewBox="0 0 24 24"><path d="M3 5h18v12h-5v3H8v-3H3zM7 5v5m3-5v5m4-5v5m3-5v5"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.25"/></symbol>
+  </svg>
+  <a class="skip" href="#workspace">Skip to installer</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <img class="ti-logo" src="assets/ti-logo.png" alt="Texas Instruments" width="280" height="36">
+      <p class="brand"><b>O</b>ut of <b>B</b>ox <b>I</b>nstaller</p>
+      <button id="show-help" class="help-link" type="button" aria-haspopup="dialog">Help</button>
+    </div>
+  </header>
+  <section class="hero" aria-labelledby="page-title">
+    <div class="wrap hero-inner"><h1 id="page-title">Install an operating system</h1><p>Connect your board, install an operating system, and reboot.</p></div>
+    <svg viewBox="0 0 600 190" preserveAspectRatio="xMaxYMid slice" class="traces" fill="none" aria-hidden="true">
+      <g stroke="currentColor" stroke-width="1.5"><path d="M648 19H472l-93 93h-93l-64 64H96l-30 30M638 36H482l-90 90H296l-64 64H102M624 55H496l-87 87H308l-65 65M624 74H515l-86 86h-97l-37 37M624 96h-95l-80 81h-90l-28 28M624 117h-80l-37 37M568 144h57M145 96h77l64-64M179 127h73l42-42V64l72-72M130 163h105l74-74V68l80-80M321 89h53L474-11M320 56h50l50-51M443 92l44-44"/><g fill="#262626"><circle cx="145" cy="96" r="4.7"/><circle cx="286" cy="32" r="4.7"/><circle cx="179" cy="127" r="4.7"/><circle cx="130" cy="163" r="4.7"/><circle cx="321" cy="89" r="4.7"/><circle cx="320" cy="56" r="4.7"/><circle cx="420" cy="5" r="4.7"/><circle cx="443" cy="92" r="4.7"/><circle cx="507" cy="154" r="4.7"/><circle cx="568" cy="144" r="4.7"/></g></g>
+    </svg>
+  </section>
+  <main class="wrap layout">
+    <div class="flow">
+      <ol id="steps" class="steps" aria-label="Setup progress">
+        <li aria-current="step"><span class="step-num" aria-hidden="true">1</span>Network</li>
+        <li><span class="step-num" aria-hidden="true">2</span>OS catalog</li>
+        <li><span class="step-num" aria-hidden="true">3</span>Storage</li>
+        <li><span class="step-num" aria-hidden="true">4</span>Install</li>
+      </ol>
+      <section id="workspace" tabindex="-1" aria-label="Installer">
+        <noscript>Enable JavaScript to use the board installer.</noscript>
+        <div id="network-panel"></div>
+        <div id="installer-panel" hidden></div>
+      </section>
+    </div>
+    <aside class="board" aria-labelledby="board-title">
+      <h2 id="board-title">Your board</h2>
+      <div class="board-figure"><img class="board-photo" src="assets/am62l-evm.webp" alt="TMDS62LEVM evaluation board" width="600" height="338"></div>
+      <h3>TMDS62LEVM</h3><p>AM62L evaluation module</p>
+      <dl class="board-data"><div><dt>Board connection</dt><dd id="arrival">—</dd></div><div><dt>Board address</dt><dd id="address">—</dd></div></dl>
+    </aside>
+  </main>
+  <footer><div class="wrap foot-inner"><span>Texas Instruments Out of Box Installer</span><span>Board installer</span></div></footer>
+  <p id="announcer" role="status" aria-atomic="true" class="sr-only"></p>
+  <dialog id="help" aria-labelledby="help-title">
+    <form method="dialog"><button type="submit" class="close" aria-label="Close help" autofocus>×</button></form>
+    <h2 id="help-title">Portal help</h2>
+    <p>Use the address shown on the board display or serial console to reach the installer.</p>
+    <div id="help-wifi"><h3>Wi-Fi access point</h3><p>Join the open network <b id="help-ssid">TMDS62LEVM-TOBI-AP</b> without a password. Open the setup prompt or visit <b id="help-address">192.168.4.1</b>.</p>
+    </div>
+    <h3>Ethernet</h3><p>Connect to the same LAN as the board and open the IP shown on its display or serial console.</p>
+    <p class="note">If the setup prompt does not open, enter the displayed HTTP address in your browser.</p>
+  </dialog>
+  <dialog id="proxy-settings" aria-labelledby="proxy-title">
+    <h2 id="proxy-title">Proxy settings</h2>
+    <p>Choose how this board reaches the OS catalog and downloads images.</p>
+    <form id="proxy-form">
+      <label class="field">Proxy
+        <select name="mode">
+          <option value="default">Board default</option>
+          <option value="ti">Texas Instruments proxy</option>
+          <option value="manual">Manual proxy</option>
+        </select>
+      </label>
+      <p id="ti-proxy-address" class="note" hidden>webproxy.ext.ti.com:80</p>
+      <label id="manual-proxy" class="field" hidden>Proxy URL
+        <input type="url" name="url" placeholder="http://proxy.example.com:8080" spellcheck="false" autocomplete="off" maxlength="1024">
+      </label>
+      <p id="proxy-error" class="field-error" role="alert" hidden></p>
+      <div class="actions">
+        <button class="btn" type="submit">Save and retry catalog</button>
+        <button class="secondary" type="button" id="proxy-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    const helpDialog = document.getElementById('help');
+    document.getElementById('show-help').addEventListener('click', () => helpDialog.showModal());
+    helpDialog.addEventListener('click', event => {
+      if (event.target !== helpDialog) return;
+      const bounds = helpDialog.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) helpDialog.close();
+    });
+  </script>
+</body>
+</html>

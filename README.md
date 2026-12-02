@@ -1,6 +1,6 @@
 # TOBI
 
-**TOBI** is the **TI Out of Box Installer** for Texas Instruments Sitara starter kit evaluation modules. It boots a small RAM-resident Linux environment, presents a terminal UI, downloads a selected OS image, streams/decompresses it directly to target media, and prepares the installed image for boot.
+**TOBI** is the **Texas Instruments Out of Box Installer** for Texas Instruments Sitara starter kit evaluation modules. It boots a small RAM-resident Linux environment, presents a terminal UI, downloads a selected OS image, streams/decompresses it directly to target media, and prepares the installed image for boot.
 
 TOBI supports these starter kits and EVMs:
 
@@ -26,7 +26,7 @@ Download the image for your board from [TOBI 2026.10.5](https://github.com/Texas
 
 `2026.10.5` is a version bump for testing automatic updates from `v2026.10.2-r2`. After Welcome and proxy configuration, TOBI offers Install or Skip before the OS list. Install updates the verified current boot media and requires a manual reboot; Skip opens the OS list. Automatic updates, illustrated boot guides, post-flash QR codes, and SK-AM69 Boot0 preparation first appeared in revision 2. The original `v2026.10.2` release predates those features and needs a manual SD update.
 
-Write the image to a microSD card with an image-writing tool, select the board's SD boot mode, and power on with a debug UART connected. TOBI runs from RAM; select an OS and the target eMMC, then confirm the installation.
+Write the image to a microSD card with an image-writing tool, select the board's SD boot mode, and power on with a debug UART connected. TOBI runs from its initramfs in RAM. Select a catalog OS and a target, then confirm the installation. You can reuse the unmounted MicroSD that booted TOBI. The installer streams the OS to the card, replacing TOBI and the other contents on it.
 
 There are eleven board labels and ten Yocto machine builds. SK-AM64B and TMDS64EVM share `am64xx-evm`; their release filenames identify the intended board separately. The SK-AM62-SIP image uses the AM6254ATL BSP configuration.
 
@@ -83,9 +83,34 @@ or by setting `TOBI_MANIFEST_URL` in the initramfs environment.
 
 The production image does not embed a downloadable-image catalog. If the board cannot reach the hosted catalog, TOBI falls back to local-image flashing only and asks the user to attach FAT32 media with a compatible image file.
 
-Network startup checks that each interface can be brought up and has a usable link before requesting DHCP. Each DHCP attempt has a 30-second deadline, including socket-error loops; an unsuccessful attempt stops before the next interface is tried. DHCP output and interface details are saved in `/run/tobi-network.log` so repeated errors do not flood the serial UI. If networking fails, TOBI still starts for local-image flashing. The log is kept in RAM and is lost on reboot.
+TOBI opens its menu while wired network setup and clock synchronization run in the background. Local images are available immediately. You can plug in or reconnect Ethernet after the menu appears. TOBI requests an IPv4 address from the LAN’s DHCP server, displays it on the console, and retries the online catalog when the connection is ready. Wi-Fi connections can also load the catalog. DHCP, link, route, and DNS diagnostics are available in `/run/tobi-network.log`. The log is kept in RAM and is lost on reboot.
 
-When a proxy is needed, TOBI prompts for UTC system time first so TLS validation can succeed even if automatic time sync failed. It then lets the user choose the TI proxy (`http://webproxy.ext.ti.com:80`) or enter a manual proxy URL.
+Type **L** on serial or press **L** in the graphical terminal (use **F2** while editing proxy settings) to view network diagnostics inside TOBI. The view includes wired DHCP events, setup AP startup messages from `/run/tobi-ap.log`, current per-port carrier and IPv4 addresses, routes, DNS, and network kernel messages. **R** refreshes it; **Enter** returns to the current screen. Ethernet status distinguishes no carrier, unavailable readings, disabled interfaces, and link up without an IP, and checks all Ethernet ports before choosing an address. **Q** while idle quits TOBI to the same console shell. TOBI does not restart automatically, including after the shell exits.
+
+TOBI displays its IPv4 address and configured proxy in the graphical terminal header and on every serial screen. Welcome and the image list also show whether the catalog was loaded or only local images are available. Proxy configuration remains optional: press **P** on Welcome or the graphical image list, or type **proxy** on the serial image list, even after dismissing the catalog warning. **P** still moves to the previous image in the serial list. TOBI prompts for UTC system time first so TLS validation can succeed even if automatic time sync failed. It then lets the user choose the TI proxy (`http://webproxy.ext.ti.com:80`) or enter a manual proxy URL. Proxy status identifies explicit TI/manual configuration or automatic environment settings; environment proxy selection depends on the request URL and `NO_PROXY`. A configured proxy is not proof of working connectivity; the catalog status shows whether loading succeeded.
+
+The TMDS64EVM / TMDS64GPEVM image enables the onboard 96×16 I2C OLED. Its two lines show Ethernet link and IPv4 address while idle, or flashing percentage and target during installation. Syncing, image-checksum verification, boot preparation, success, and errors have separate messages. Success or error remains visible until dismissed. A separate display service keeps an idle console from hiding another console's install and keeps display failures from interrupting it. When this OLED is the only display, the interactive UI uses serial by default. OLED diagnostics are in `/run/tobi-oled.log`; mock mode does not access the panel. TOBI stops the display service, clears the pixels, and disables the panel before requesting reboot. The OLED driver also clears and disables it during kernel shutdown, and the AM64 image suppresses the kernel boot logo. The panel support still needs validation on a physical EVM.
+
+## Wi-Fi on TMDS62LEVM
+
+The AM62L EVM uses the same debug UART for U-Boot and TOBI at 115200 baud, 8 data bits, no parity, and 1 stop bit. Linux exposes it as `/dev/ttyS0`.
+
+Build the TOBI recovery SD image for `MACHINE=am62lxx-evm` to include the CC33xx driver, firmware, and M.2 overlay. When TOBI detects a wireless adapter, press **W** on Welcome or the image list to scan for nearby networks. Select a network and enter its WPA2 or WPA3 Personal passphrase if prompted. Open networks connect without a password. Press **R** to scan again or **M** to enter an SSID manually, including a hidden network. TOBI hides password input and keeps the connection credentials in RAM for the installer session. After connecting, TOBI synchronizes UTC, retries the online catalog if needed, and opens the OS list. If automatic time sync fails, press **T** to enter UTC and retry the catalog with the current proxy settings.
+
+The recovery image starts an open setup network when it detects an AP-capable Wi-Fi adapter. Its SSID is the detected board name followed by `-TOBI-AP`, for example `TMDS62LEVM-TOBI-AP`. The display and serial Welcome screen show the SSID and portal address. Join from a phone or laptop without a password. Open the network sign-in prompt or the displayed HTTP address (normally `http://192.168.4.1/`). The same portal is accessible at the board’s Ethernet IPv4 address. If you enter your router’s Wi-Fi password in the portal, it travels over the open setup network in plain text. You can also press **W** on the board console to enter it locally.
+
+TOBI provides captive discovery on its own setup AP using local DNS and redirects plain HTTP requests on port 80. For HTTPS or an encrypted DNS configuration, enter the displayed HTTP address directly. Signing in to an upstream hotel, guest, or enterprise captive portal remains unsupported.
+
+On adapters reporting concurrent station and AP support on two channels, TOBI uses a secondary AP interface. Scan from the portal, choose a network, and leave the page open until the **Wi-Fi** address appears. Join the same LAN and open that address. With a single-role adapter, enter the SSID before switching networks and read the DHCP-assigned address on the board display or serial console. If connecting fails, rejoin the board’s open setup network when it reappears. The board URL opens the installer. When Ethernet has an IPv4 address, the page skips Wi-Fi setup and opens the OS catalog, including when you reached the page over the setup AP. If the catalog is unreachable, open **Proxy settings**, choose the TI proxy or enter a manual proxy URL, and select **Save and retry catalog**. The web installer uses that proxy for image downloads too. Choose an image and storage device, review the device name and erase confirmation, then follow the write and verification progress through reboot. Anyone with access to the installer on the setup AP or LAN can confirm an installation.
+
+CC3301 supports 2.4 GHz. TI documents the same overlay for CC3351, which also supports 5 GHz. CC3351 still needs physical testing in TOBI. [TI's AM62L Wi-Fi setup guide](https://software-dl.ti.com/processor-sdk-linux-rt/esd/AM62LX/12_01_00_05_03/exports/docs/linux/How_to_Guides/Target/How_To_Enable_M2CC3301_in_linux.html)
+
+## Feature Roadmap
+
+- CC3301 Wireless Support
+- Onboarding via Ethernet/Wifi AP with Web GUI ([web installer](prototypes/web-onboarding/README.md))
+- On-device Bootmode Switch Visualization
+- AM64 PRU-ICSS Ethernet Port Support
 
 ## License
 

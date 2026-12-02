@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="640" viewBox="0 0 1000 640">
+  <title>Connecting Ethernet and USB-C power to the TMDS62LEVM</title>
+  <desc>A blue Ethernet cable plugs into J9 on the right. A powered USB-C cable plugs into J17 on the left. LD8, LD5 and LD6 light up as the plug seats and stay on. LD9 blinks once Linux starts.</desc>
+  <defs>
+    <linearGradient id="bootBlue" x2="0" y2="1">
+      <stop stop-color="#226384"/><stop offset=".14" stop-color="#579eb8"/><stop offset=".43" stop-color="#3b86a6"/>
+      <stop offset=".8" stop-color="#2a7396"/><stop offset="1" stop-color="#184765"/>
+    </linearGradient>
+    <linearGradient id="plugClear" x2="0" y2="1">
+      <stop stop-color="#9eafb2"/><stop offset=".17" stop-color="#e9f2ef"/><stop offset=".42" stop-color="#c1d2d2"/>
+      <stop offset=".76" stop-color="#e0e9e6"/><stop offset="1" stop-color="#819494"/>
+    </linearGradient>
+    <linearGradient id="gold" x2="1" y2="0">
+      <stop stop-color="#9c7e43"/><stop offset=".35" stop-color="#d7ba78"/><stop offset=".65" stop-color="#f0dba4"/><stop offset="1" stop-color="#b29a60"/>
+    </linearGradient>
+    <linearGradient id="wireBlack" x2="0" y2="1">
+      <stop stop-color="#22282a"/><stop offset=".28" stop-color="#525b5c"/><stop offset=".57" stop-color="#343c3d"/><stop offset="1" stop-color="#151b1c"/>
+    </linearGradient>
+    <linearGradient id="bootBlack" x2="0" y2="1">
+      <stop stop-color="#242a2a"/><stop offset=".15" stop-color="#535c5c"/><stop offset=".44" stop-color="#3e4849"/><stop offset=".85" stop-color="#353c3c"/><stop offset="1" stop-color="#1e2425"/>
+    </linearGradient>
+    <linearGradient id="plugMetal" x2="0" y2="1">
+      <stop stop-color="#737e81"/><stop offset=".18" stop-color="#c0c9c8"/><stop offset=".48" stop-color="#f1f4f1"/>
+      <stop offset=".78" stop-color="#abb7b6"/><stop offset="1" stop-color="#6e7a7c"/>
+    </linearGradient>
+    <filter id="cableShadow" x="-15%" y="-60%" width="135%" height="230%">
+      <feDropShadow dx="0" dy="3" stdDeviation="2.1" flood-color="#243331" flood-opacity=".20"/>
+    </filter>
+    <filter id="boardShadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#1a342b" flood-opacity=".17"/>
+    </filter>
+    <path id="contact" d="M1.8 0h12l3.2 .8-3.2 1.3h-12z" fill="url(#gold)"/>
+    <style>
+      text {font-family:Arial,Helvetica,sans-serif;}
+      .name {font-size:28px;font-weight:700;letter-spacing:-.7px;fill:#1e2526;}
+      .part {font-size:18px;fill:#465458;}
+      .leader {fill:none;stroke:#526368;stroke-width:1.6;stroke-linejoin:round;}
+      .pin {fill:white;stroke:#526368;stroke-width:2;}
+      .action {font-size:32px;font-weight:600;letter-spacing:-.55px;fill:white;}
+      .number {font-size:24px;font-weight:600;fill:white;text-anchor:middle;}
+    </style>
+  </defs>
+  <rect width="1000" height="640" fill="#fafbf9"/>
+  <g aria-label="Ethernet patch cable">
+    <!-- The nose begins to the right of J9. Its final 20 pixels slide under the real jack. -->
+    <animateTransform attributeName="transform" type="translate" values="896 182;896 182;744 182;744 182"
+      keyTimes="0;.095;.305;1" calcMode="spline" keySplines="0 0 1 1;.42 0 .24 1;0 0 1 1" dur="9s" fill="freeze"/>
+    <g filter="url(#cableShadow)">
+      <path d="M83 0 C150 0 158 10 220 10 S330 3 410 3" fill="none" stroke="#194b69" stroke-width="16" stroke-linecap="round"/>
+      <path d="M83 -1 C150 -1 158 9 220 9 S330 2 410 2" fill="none" stroke="#347f9f" stroke-width="12" stroke-linecap="round"/>
+      <path d="M83 -4 C150 -4 158 6 220 6 S330 -1 410 -1" fill="none" stroke="#78afc0" opacity=".60" stroke-width="2.3"/>
+      <!-- Clear modular plug with eight contacts and its moulded strain-relief boot. -->
+      <path d="M1 -14.5 Q1 -16 3 -16H29L36 -12V12L29 16H3Q1 16 1 14Z" fill="url(#plugClear)" stroke="#819293" stroke-width="1.1"/>
+      <g opacity=".95">
+        <use href="#contact" y="-13"/><use href="#contact" y="-9.6"/><use href="#contact" y="-6.2"/><use href="#contact" y="-2.8"/>
+        <use href="#contact" y=".6"/><use href="#contact" y="4"/><use href="#contact" y="7.4"/><use href="#contact" y="10.8"/>
+      </g>
+      <path d="M4 -14h22l4 3M5 14h21" fill="none" stroke="#f4faf8" opacity=".9"/>
+      <path d="M19 -10h11l7 4V6l-7 4H19" fill="#cbd9d8" fill-opacity=".6" stroke="#8b9b9d" stroke-width=".75"/>
+      <path d="M29 -17q0 -3 4 -3h18q4 0 8 2l8 4 22 4.5q4 .8 4 4V6q0 3 -4 3.5L67 14l-8 4q-3 2 -8 2H33q-4 0 -4 -3z" fill="url(#bootBlue)" stroke="#225671" stroke-width="1.2"/>
+      <path d="M32 -15h19q5 0 12 4M33 16h19" fill="none" stroke="#a2cbd7" opacity=".57"/>
+      <g fill="none" stroke="#1f6685" stroke-width="2.5">
+        <path d="M63 -13q-3 13 0 26M69 -11.5q-2.5 11.5 0 23M75 -10.5q-2 10.5 0 21M81 -9q-2 9 0 18M87 -8q-1 8 0 16"/>
+      </g>
+      <path d="M36 -7h17l8 7-8 7H36" fill="#347f9e" stroke="#5e9db4" stroke-width=".7"/>
+    </g>
+  </g>
+
+  <g aria-label="Powered USB-C cable" transform="translate(-8 423.5)">
+    <animateTransform id="insert-power" attributeName="transform" type="translate" begin="3.60s" dur="3.08s"
+      values="-8 423.5;137 423.5;137 423.5;258 423.5" keyTimes="0;.30;.42;1" calcMode="spline"
+      keySplines=".32 0 .35 1;0 0 1 1;.40 0 .23 1" fill="freeze"/>
+    <g filter="url(#cableShadow)">
+      <path d="M-86 0C-130 0 -155 1 -184 14S-259 34 -342 28" fill="none" stroke="#202727" stroke-width="15" stroke-linecap="round"/>
+      <path d="M-86 -1C-130 -1 -155 0 -184 13S-259 33 -342 27" fill="none" stroke="#394142" stroke-width="11" stroke-linecap="round"/>
+      <path d="M-86 -4C-130 -4 -155 -3 -184 10S-259 30 -342 24" fill="none" stroke="#626a69" opacity=".66" stroke-width="2"/>
+      <path d="M-25 -11.9H-3q3 0 3 2.8V9q0 2.9 -3 2.9h-22z" fill="url(#plugMetal)" stroke="#808d8e" stroke-width="1"/>
+      <path d="M-18 -9.8h15M-18 9.5H-4" stroke="#f5f7f5" fill="none" stroke-width="1"/>
+      <path d="M-96 -7.4l21 -3 -1 20.8 -20 -3.6z" fill="url(#wireBlack)" stroke="#2d3637"/>
+      <path d="M-89 -7.5l1.3 15M-84 -8.4l1.5 16.8" stroke="#242c2d" fill="none" stroke-width="1.4"/>
+      <path d="M-19 -14.2q0 -2.6 -3.5 -2.6H-64q-5 0 -8 2.6l-6.5 4.9v18.6L-72 14q3 2.7 8 2.7h41.5q3.5 0 3.5 -2.6z" fill="url(#bootBlack)" stroke="#232a29" stroke-width="1.15"/>
+      <path d="M-22 -13.5h-41q-6 0 -9 3.0M-22 13.2h-41" stroke="#86908d" opacity=".47" fill="none"/>
+      <rect x="-28" y="-15" width="2.3" height="30" rx="1" fill="#282e2e" opacity=".65"/>
+    </g>
+  </g>
+
+  <!-- Keep the photographed socket shells above the plug tips at full insertion. -->
+  <image href="tmds62levm-top.png" x="-28.976" y="-3.564" width="1034" height="581.625" filter="url(#boardShadow)"/>
+  <!-- The LED fade starts at the last plug position; absolute time also works when frames are sampled by seeking. -->
+  <g transform="translate(-28.976 -3.564) scale(.517)" aria-label="J17 power and board status LEDs">
+    <use href="tmds62levm-indicators.svg#ld8" opacity="0">
+      <animate id="power-on" attributeName="opacity" begin="6.68s" dur=".16s" from="0" to="1" fill="freeze"/>
+    </use>
+    <use href="tmds62levm-indicators.svg#ld5" opacity="0">
+      <animate attributeName="opacity" begin="power-on.begin+0.26s" dur=".16s" from="0" to="1" fill="freeze"/>
+    </use>
+    <use href="tmds62levm-indicators.svg#ld6" opacity="0">
+      <animate attributeName="opacity" begin="power-on.begin+0.52s" dur=".16s" from="0" to="1" fill="freeze"/>
+    </use>
+    <use href="tmds62levm-indicators.svg#ld9" opacity="0">
+      <animate attributeName="opacity" begin="power-on.begin+1.1s" dur="3s"
+        values="0;1;1;0;0;1;1;0;0;1;1" keyTimes="0;.08;.16;.23;.39;.47;.55;.62;.80;.88;1" fill="freeze"/>
+    </use>
+  </g>
+
+  <text x="32" y="48" font-size="20" font-weight="700" fill="#202729">TMDS62LEVM</text>
+  <text x="32" y="72" font-size="18" fill="#526064">Top view</text>
+
+  <g aria-label="Ethernet 1 J9 callout">
+    <text x="791" y="92" class="name">Ethernet 1</text>
+    <text x="792" y="119" class="part">J9 · RJ45</text>
+    <path class="leader" d="M793 132h-11l-28 28"/>
+    <circle class="pin" cx="754" cy="160" r="3.5"/>
+  </g>
+  <g aria-label="USB-C power J17 callout">
+    <text x="32" y="331" class="name">USB-C power</text>
+    <text x="33" y="357" class="part">J17 · Power only</text>
+    <path class="leader" d="M147 372h65l39 39"/>
+    <circle class="pin" cx="251" cy="411" r="3.5"/>
+  </g>
+  <rect y="554" width="1000" height="86" fill="#24292a"/>
+  <rect y="554" width="1000" height="3" fill="#b92529"/>
+  <g>
+    <animate attributeName="opacity" values="1;1;0;0" keyTimes="0;.369;.390;1" dur="9s" fill="freeze"/>
+    <circle cx="55" cy="598" r="19.5" fill="none" stroke="#d0d5d3" stroke-width="1.5"/>
+    <text x="55" y="606" class="number">1</text>
+    <text x="95" y="608" class="action">Connect Ethernet to J9.</text>
+  </g>
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.390;.412;1" dur="9s" fill="freeze"/>
+    <animate attributeName="opacity" begin="power-on.begin+0.70s" dur=".18s" from="1" to="0" fill="freeze"/>
+    <circle cx="55" cy="598" r="19.5" fill="none" stroke="#d0d5d3" stroke-width="1.5"/>
+    <text x="55" y="606" class="number">2</text>
+    <text x="95" y="608" class="action">Plug the powered USB-C cable into J17.</text>
+  </g>
+  <g opacity="0" aria-label="Powered board">
+    <animate attributeName="opacity" begin="power-on.begin+0.88s" dur=".18s" from="0" to="1" fill="freeze"/>
+    <text x="32" y="591" class="action">LD8, LD5 and LD6 stay on.</text>
+    <text x="32" y="627" class="action">LD9 blinks once Linux starts.</text>
+  </g>
+</svg>

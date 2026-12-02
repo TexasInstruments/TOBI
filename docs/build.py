@@ -7,10 +7,12 @@ import json
 import re
 import shutil
 from pathlib import Path
+from string import Template
 from urllib.parse import urlparse
 
 SOURCE = Path(__file__).resolve().parent
 REPO = SOURCE.parent
+ANIMATIONS = json.loads((SOURCE / "artwork" / "animations.json").read_text())
 BASE_URL = "https://texasinstruments.github.io/TOBI/"
 
 
@@ -146,6 +148,21 @@ def diagram(board):
     return "\n".join(parts) + "\n"
 
 
+def setup_guide():
+    figures = {}
+    for name, animation in ANIMATIONS.items():
+        media = f"../../assets/tmds62levm-{name}"
+        control_id = "connection" if name == "connections" else name
+        figures[name.replace("-", "_")] = f'''<figure data-duration="{animation["seconds"]}">
+    <img id="{control_id}-view" src="{media}.png" alt="{escape(animation["alt"])}" loading="lazy" decoding="async" width="1000" height="640">
+    <figcaption class="connection-controls">
+      <button id="{control_id}-play" type="button" aria-controls="{control_id}-view" hidden>Play animation</button>
+      <a id="{control_id}-gif" href="{media}.gif">Open GIF</a>
+    </figcaption>
+  </figure>'''
+    return Template((SOURCE / "tmds62levm-connections.html").read_text()).substitute(figures)
+
+
 def board_body(board):
     diagram_width, diagram_height = diagram_dimensions(board)
     figure_class = "switch-figure compact" if board["board_id"] == "sk-am69" else "switch-figure"
@@ -167,13 +184,23 @@ def board_body(board):
         if board["board_id"] == "sk-am69":
             numbering += '<p class="small">Only SW2 positions 1–3 are shown. Leave physical switch SW2.4 unchanged.</p>'
     photo = board["photo"]
+    eyebrow = "After flashing"
+    overview = f'<p class="lead">{escape(board["summary"])}</p><span class="badge">{escape(board["mode_title"])}</span>'
+    boot_heading = "<h2>Start the installed image</h2>"
+    if board["board_id"] == "tmds62levm":
+        eyebrow = "Board guide"
+        overview = '<nav class="guide-links" aria-label="On this page"><a href="#console-setup">Console setup</a><a href="#connections">Ethernet and power</a><a href="#status-leds">Status LEDs</a><a href="#emmc-boot">Boot from eMMC</a></nav>'
+        boot_heading = '<h2 id="emmc-boot">Boot from eMMC after flashing</h2>'
+        board_visual = setup_guide()
+    else:
+        board_visual = f'''<figure class="board-photo"><div class="photo-frame"><img src="{escape(photo["image_url"])}" alt="{escape(photo["alt"])}" decoding="async"></div><figcaption>Board photo from <a href="{escape(photo["source_url"])}">Texas Instruments ↗</a>. Check the model and revision on your board.</figcaption></figure>'''
     recovery = "".join(f"<li>{escape(step)}</li>" for step in board.get("recovery_steps", []))
     return f'''<nav class="breadcrumb"><a href="../../index.html">All boards</a><span>/</span>{escape(board["name"])}</nav>
-<section class="hero"><p class="eyebrow">After flashing</p><h1>{escape(board["name"])}</h1>
-<p class="lead">{escape(board["summary"])}</p><span class="badge">{escape(board["mode_title"])}</span></section>
-<figure class="board-photo"><div class="photo-frame"><img src="{escape(photo["image_url"])}" alt="{escape(photo["alt"])}" decoding="async"></div><figcaption>Board photo from <a href="{escape(photo["source_url"])}">Texas Instruments ↗</a>. Check the model and revision on your board.</figcaption></figure>
+<section class="hero"><p class="eyebrow">{eyebrow}</p><h1>{escape(board["name"])}</h1>
+{overview}</section>
+{board_visual}
 <div class="notice"><strong>Disconnect power first.</strong> Boot straps are sampled during power-on. Remove the recovery SD only after flashing has finished.</div>
-<section class="instructions"><h2>Start the installed image</h2><ol class="steps">{steps}</ol></section>
+<section class="instructions">{boot_heading}<ol class="steps">{steps}</ol></section>
 <section><h2>Boot configuration at a glance</h2>{numbering}<figure class="{figure_class}"><img class="switch-diagram" src="../../assets/{escape(board["board_id"])}-boot.svg" alt="{escape(board["name"])} boot configuration; switch states and bit numbers are listed in the tables below." width="{diagram_width}" height="{diagram_height}"><figcaption>Original TOBI diagram based on the official sources below. Rotate to match the ON mark printed on your board.</figcaption></figure>{table}</section>
 <section><h2>Before the next boot</h2><ul class="notes">{notes}</ul></section>
 <section class="recovery"><h2>If the board does not boot</h2><ol>{recovery}</ol></section>
@@ -187,14 +214,25 @@ def build(destination):
     assets = destination / "assets"
     assets.mkdir(exist_ok=True)
     shutil.copyfile(SOURCE / "style.css", assets / "style.css")
+    for name in ANIMATIONS:
+        for extension in ("png", "gif"):
+            filename = f"tmds62levm-{name}.{extension}"
+            shutil.copyfile(SOURCE / "media" / filename, assets / filename)
+    shutil.copyfile(SOURCE / "media/tmds62levm-j19-leds.png", assets / "tmds62levm-j19-leds.png")
     cards = ""
     for board in boards:
         board_id = board["board_id"]
         folder = destination / "boards" / board_id
         folder.mkdir(parents=True, exist_ok=True)
         (assets / (board_id + "-boot.svg")).write_text(diagram(board))
-        (folder / "index.html").write_text(page(board["name"] + " boot guide", board["summary"], board_body(board), "../../", board["url"]))
-        cards += f'<a class="board-card" href="boards/{escape(board_id)}/"><img class="card-photo" src="{escape(board["photo"]["image_url"])}" alt="{escape(board["photo"]["alt"])}" loading="lazy" decoding="async"><span class="badge">{escape(board["mode_title"])}</span><h2>{escape(board["name"])}</h2><p>{escape(board["summary"])}</p><span class="card-link">View boot guide →</span></a>'
+        guide = "boot guide"
+        description = board["summary"]
+        if board_id == "tmds62levm":
+            guide = "connection and boot guide"
+            description = "Set up an HDMI or USB serial console on the TMDS62LEVM, check its power and heartbeat LEDs, and find eMMC boot settings."
+        (folder / "index.html").write_text(page(f'{board["name"]} {guide}', description, board_body(board), "../../", board["url"]))
+        card_link = "View " + guide
+        cards += f'<a class="board-card" href="boards/{escape(board_id)}/"><img class="card-photo" src="{escape(board["photo"]["image_url"])}" alt="{escape(board["photo"]["alt"])}" loading="lazy" decoding="async"><span class="badge">{escape(board["mode_title"])}</span><h2>{escape(board["name"])}</h2><p>{escape(board["summary"])}</p><span class="card-link">{card_link} →</span></a>'
     home = f'''<section class="hero"><p class="eyebrow">TOBI board guides</p><h1>Flash complete.<br>Set the next boot.</h1><p class="lead">Choose your board for its boot switches, diagrams, and power-on instructions.</p></section>
 <div class="notice"><strong>Check the exact board name.</strong> Switch banks and boot modes differ between kits. Some supported boards use microSD and have no onboard eMMC.</div>
 <section class="board-grid" aria-label="Supported boards">{cards}</section>

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="360" viewBox="0 0 800 360">
+  <title>Power LEDs when the TMDS62LEVM uses J19</title>
+  <desc>A close-up of the lower USB-C socket, J19. LD11, directly below the socket, glows green when input voltage is present. LD10, to its lower right, glows green after successful power negotiation.</desc>
+  <defs>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; }
+      .name { font-size: 35px; font-weight: 700; fill: #202729; letter-spacing: -.65px; }
+      .detail { font-size: 29px; fill: #465458; }
+      .outline, .line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .outline { stroke: white; stroke-width: 5; }
+      .line { stroke: #45585a; stroke-width: 2; }
+    </style>
+    <radialGradient id="lit">
+      <stop stop-color="#f1ffad"/>
+      <stop offset=".33" stop-color="#c8ff69" stop-opacity=".94"/>
+      <stop offset="1" stop-color="#73ff36" stop-opacity="0"/>
+    </radialGradient>
+    <g id="light">
+      <ellipse rx="16" ry="12" fill="url(#lit)"/>
+      <rect x="-6.4" y="-2.6" width="12.8" height="5.2" rx="2" fill="#d3ff7a"/>
+      <rect x="-4.5" y="-1.4" width="9" height="2.8" rx="1.2" fill="#f3ffcd"/>
+    </g>
+    <path id="socket" d="M111 189h26l90-127h164"/>
+    <path id="negotiated" d="M228 241h43l65-74h55"/>
+    <path id="input" d="M120 274l28 19h180l18-15h45"/>
+  </defs>
+  <rect width="800" height="360" fill="#fafbf9"/>
+  <!-- The enlargements use native gallery coordinates. The Green LED overlays
+       illustrate a powered J19, the USB-C socket farthest from HDMI. -->
+  <svg x="16" y="12" width="328" height="336" viewBox="512 816 205 210">
+    <image href="tmds62levm-top.png" width="2000" height="1125"/>
+    <use href="#light" x="632" y="959"/>
+    <use href="#light" x="563" y="980"/>
+  </svg>
+  <rect x="16" y="12" width="328" height="336" fill="none" stroke="#bcc6c1"/>
+  <g>
+    <use href="#socket" class="outline"/><use href="#socket" class="line"/>
+    <circle cx="111" cy="189" r="4" fill="white" stroke="#45585a" stroke-width="2"/>
+    <use href="#negotiated" class="outline"/><use href="#negotiated" class="line"/>
+    <use href="#input" class="outline"/><use href="#input" class="line"/>
+  </g>
+  <text class="name" x="411" y="68">J19</text>
+  <text class="detail" x="411" y="105">Lower USB-C port</text>
+  <text class="name" x="411" y="175">LD10</text>
+  <text class="detail" x="411" y="212">Power negotiated</text>
+  <text class="name" x="411" y="285">LD11</text>
+  <text class="detail" x="411" y="322">Input voltage present</text>
+</svg>

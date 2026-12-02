@@ -1,0 +1,320 @@
+#!/bin/sh
+# The init process runs the supervisor. Station operations reserve one interface
+# before starting wpa_supplicant; other radios and Ethernet remain independent.
+umask 077
+state=/run/tobi-ap
+mkdir -p "$state" || exit 1
+
+valid_iface() {
+    case "$1" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*|p2p-*) return 1 ;; esac
+}
+
+# pause/resume/connected are serialized by the caller's Wi-Fi operation lock.
+case "$1" in
+    pause|pause-concurrent|resume|connected)
+        iface=$2
+        valid_iface "$iface" || exit 1
+        hold="$state/station.$iface"
+        case "$1" in
+            pause|pause-concurrent)
+                if [ "$1" = pause-concurrent ]; then
+                    [ "$(head -n 1 "$state/active" 2>/dev/null)" = tobi-ap0 ] || exit 1
+                fi
+                if [ "$(cat "$hold" 2>/dev/null)" != connected ]; then
+                    printf '%s\n' "$PPID" >"$hold.tmp" && mv "$hold.tmp" "$hold" || exit 1
+                fi
+                # The supervisor releases this lock only after hostapd, DHCP
+                # and the AP address are gone. An early reservation also works
+                # when the interface appears before the supervisor is running.
+                exec 9>"$state/radio.$iface"
+                for _ in 1 2 3 4 5 6 7 8 9 10; do
+                    flock -n 9 && exit 0
+                    sleep 1
+                done
+                flock -n 9
+                exit $? ;;
+            resume)
+                [ "$(cat "$hold" 2>/dev/null)" = connected ] || rm -f "$hold"
+                exit $? ;;
+            connected)
+                printf '%s\n' connected >"$hold.tmp" && mv "$hold.tmp" "$hold"
+                exit $? ;;
+        esac ;;
+    run) ;;
+    *) exit 2 ;;
+esac
+
+exec 8>"$state/supervisor.lock"
+flock -n 8 || exit 0
+
+# Retries run every few seconds. Record each change of failure reason once
+# per interface, without including credentials or hostapd configuration.
+ap_problem() {
+    report="$state/problem.$iface"
+    if [ "$(cat "$report" 2>/dev/null)" != "$1" ]; then
+        printf '%s\n' "$1" >"$report"
+        printf 'Setup AP on %s: %s\n' "$iface" "$1"
+    fi
+    return 1
+}
+
+# If the UI exits unexpectedly during scanning, reap only its own temporary
+# supplicant, using its private control socket. Never terminate another client.
+station_reserved() {
+    hold="$state/station.$iface"
+    owner=$(cat "$hold" 2>/dev/null) || return 1
+    case "$owner" in
+        connected) return 0 ;;
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    kill -0 "$owner" 2>/dev/null && return 0
+    (
+        # A new station operation may be registering a replacement owner.
+        exec 7>"/run/tobi-wifi/connection.lock" || exit 0
+        flock -n 7 || exit 0
+        [ "$(cat "$hold" 2>/dev/null)" = "$owner" ] || exit 0
+        station_pid=$(cat "/run/tobi-wifi/$iface.pid" 2>/dev/null)
+        case "$station_pid" in
+            ''|*[!0-9]*) ;;
+            *)
+                if [ "$(cat "/proc/$station_pid/comm" 2>/dev/null)" = wpa_supplicant ] &&
+                   tr '\000' '\n' <"/proc/$station_pid/cmdline" | grep -Fxq /run/tobi-wifi &&
+                   tr '\000' '\n' <"/proc/$station_pid/cmdline" | grep -Fxq "$iface"; then
+                    kill -TERM "$station_pid" 2>/dev/null || :
+                fi ;;
+        esac
+        rm -f "$hold"
+    )
+    [ -f "$hold" ]
+}
+
+# Find a free /24, including conflicts with wider routes or a more specific
+# host route. Ignore the AP's own connected route and the default gateway.
+free_prefix() {
+    routes=$(ip -4 route show) || return 1
+    addresses=$(ip -4 -o addr show | awk '{print $4, "dev", $2}') || return 1
+    printf '%s\n' "$routes" "$addresses" | awk -v pools="$*" -v dev="$iface" '
+        function ipnum(ip, octet) {
+            split(ip, octet, ".")
+            return ((octet[1]*256+octet[2])*256+octet[3])*256+octet[4]
+        }
+        BEGIN { count=split(pools, pool, " ") }
+        $1 ~ /^[0-9]+\./ {
+            for (i=1; i<NF; i++) if ($i=="dev" && $(i+1)==dev) next
+            n=split($1, parts, "/")
+            width=(n==1 ? 32 : parts[2])
+            if (width==0) next
+            size=2^(32-width); first=int(ipnum(parts[1])/size)*size; last=first+size-1
+            for (i=1; i<=count; i++) {
+                base=ipnum(pool[i] ".0")
+                if (base <= last && base+255 >= first) used[i]=1
+            }
+        }
+        END { for (i=1; i<=count; i++) if (!used[i]) { print pool[i]; exit } }
+    '
+}
+
+stop_child() {
+    [ -n "$1" ] || return 0
+    if kill -TERM "$1" 2>/dev/null; then
+        for _ in 1 2; do
+            kill -0 "$1" 2>/dev/null || break
+            sleep 1
+        done
+        kill -KILL "$1" 2>/dev/null || :
+    fi
+    wait "$1" 2>/dev/null || :
+}
+
+serve() (
+    exec 9>"$state/radio.$iface"
+    flock -n 9 || return
+    station_reserved && return
+    [ ! -S "/run/tobi-wifi/$iface" ] || return
+    # Leave preconfigured interfaces alone.
+    [ -z "$(ip -4 -o addr show dev "$iface")" ] || return
+    # Use the first allowed non-DFS frequency, preferring 2.4 GHz for CC3301.
+    settings=$(printf '%s\n' "$capabilities" | awk '
+        $1=="*" && $3=="MHz" && $0 !~ /disabled|no IR|radar detection/ {
+            channel=$4; gsub(/[][]/, "", channel)
+            if ($2>=2412 && $2<=2472) { print "g", channel; preferred=1; exit }
+            if ($2>=5180 && $2<=5825 && !fallback) fallback=channel
+        }
+        END { if (!preferred && fallback) print "a", fallback }
+    ')
+    [ -n "$settings" ] || { ap_problem "No permitted AP channel reported by the radio."; return 1; }
+    set -- $settings
+    prefix=$(free_prefix 192.168.4 172.20.4 10.42.0)
+    [ -n "$prefix" ] || { ap_problem "No available IPv4 setup subnet."; return 1; }
+    ssid=$(/usr/bin/tobi --ap-ssid) || return
+    [ -n "$ssid" ] && [ "${#ssid}" -le 32 ] || return
+    cat >"$state/hostapd.conf" <<EOF
+interface=$iface
+driver=nl80211
+ctrl_interface=$state/control
+ssid=$ssid
+hw_mode=$1
+channel=$2
+auth_algs=1
+wpa=0
+EOF
+    cat >"$state/dnsmasq.conf" <<EOF
+interface=$iface
+except-interface=lo
+bind-interfaces
+listen-address=$prefix.1
+user=nobody
+group=nogroup
+no-resolv
+no-hosts
+local=/#/
+address=/#/$prefix.1
+local-ttl=0
+dhcp-range=$prefix.10,$prefix.29,255.255.255.0,10m
+dhcp-option=option:router,$prefix.1
+dhcp-option=option:dns-server,$prefix.1
+dhcp-ignore-names
+leasefile-ro
+pid-file=$state/dnsmasq.pid
+log-facility=-
+EOF
+    host_pid= dhcp_pid= added_address= redirect_added=
+    redirect_http() {
+        iptables-legacy -w 2 -t nat "$1" PREROUTING -i "$iface" -p tcp --dport 80 -j REDIRECT --to-ports 80
+    }
+    clean_ap() {
+        rm -f "$state/active" /run/tobi-ap-address
+        stop_child "$dhcp_pid"
+        [ -z "$redirect_added" ] || redirect_http -D
+        stop_child "$host_pid"
+        if [ -n "$added_address" ]; then
+            ip addr del "$prefix.1/24" dev "$iface" 2>/dev/null || :
+        fi
+        rm -f "$state/hostapd.conf" "$state/dnsmasq.pid"
+    }
+    trap clean_ap EXIT
+    trap 'exit 0' TERM INT HUP
+    hostapd "$state/hostapd.conf" >"$state/hostapd.$iface.log" 2>&1 8>&- 9>&- &
+    host_pid=$!
+    ready=
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ ! -e "$hold" ] || return 0
+        kill -0 "$host_pid" 2>/dev/null || break
+        if timeout 1 hostapd_cli -p "$state/control" -i "$iface" status 2>/dev/null | grep -Fxq 'state=ENABLED'; then
+            ready=1
+            break
+        fi
+        sleep 1
+    done
+    [ -n "$ready" ] || { ap_problem "hostapd could not enable the radio. See $state/hostapd.$iface.log."; return 1; }
+    ip addr add "$prefix.1/24" dev "$iface" || { ap_problem "Could not assign $prefix.1/24."; return 1; }
+    added_address=1
+    # A literal HTTP destination (or a cached DNS entry) also reaches the local
+    # portal. The rule matches only packets arriving on this AP, at TCP/80.
+    modprobe iptable_nat 2>/dev/null || :
+    modprobe xt_REDIRECT 2>/dev/null || :
+    if ! redirect_http -C 2>/dev/null; then
+        if redirect_http -A 2>/dev/null; then
+            redirect_added=1
+        else
+            echo "Setup AP on $iface: HTTP redirect unavailable. Open http://$prefix.1/."
+        fi
+    fi
+    dnsmasq --keep-in-foreground --conf-file="$state/dnsmasq.conf" >"$state/dnsmasq.$iface.log" 2>&1 8>&- 9>&- &
+    dhcp_pid=$!
+    sleep 1
+    [ ! -e "$hold" ] || return 0
+    kill -0 "$host_pid" 2>/dev/null || { ap_problem "hostapd stopped. See $state/hostapd.$iface.log."; return 1; }
+    kill -0 "$dhcp_pid" 2>/dev/null || { ap_problem "DHCP/DNS failed to start. See $state/dnsmasq.$iface.log."; return 1; }
+    printf '%s\n' "$iface" "$ssid" "$prefix.1" >"$state/active.tmp" && mv "$state/active.tmp" "$state/active" || return
+    printf '%s\n' "$prefix.1" >"$state/address.tmp" && chmod 644 "$state/address.tmp" &&
+        mv "$state/address.tmp" /run/tobi-ap-address || return
+    rm -f "$state/problem.$iface"
+    echo "Setup access point ready on $iface at $prefix.1"
+    ticks=0 overlap_ticks=0
+    while [ ! -e "$hold" ] && [ -d "/sys/class/net/$iface" ] &&
+          kill -0 "$host_pid" 2>/dev/null && kill -0 "$dhcp_pid" 2>/dev/null; do
+        sleep 1
+        ticks=$((ticks + 1))
+        # Wired DHCP can acquire its route after the AP starts.
+        if [ "$ticks" -eq 5 ]; then
+            if [ -n "$(free_prefix "$prefix")" ]; then
+                overlap_ticks=0
+            else
+                # Let a browser receive the upstream DHCP address before moving
+                # the AP and its clients away from the overlapping subnet.
+                overlap_ticks=$((overlap_ticks + 5))
+                [ "$overlap_ticks" -lt 30 ] || return 3
+            fi
+            ticks=0
+        fi
+    done
+)
+
+# CC33xx supports an AP and a station on different channels. Put the local
+# MAC on the secondary AP interface, retaining the factory MAC for station use.
+supports_concurrent() {
+    printf '%s\n' "$capabilities" | awk '
+        function compatible() {
+            return entry ~ /managed/ && entry ~ /[,{ ]AP[, }]/ && entry ~ /#channels <= ([2-9]|[1-9][0-9]+)/
+        }
+        /\* #\{/ { if (compatible()) ok=1; entry=$0; next }
+        entry && /total <=|#channels <=|#\{/ { entry=entry " " $0 }
+        END { exit !(ok || compatible()) }
+    '
+}
+
+serve_radio() (
+    primary=$1
+    phy=$(basename "$(readlink -f "/sys/class/net/$primary/phy80211")")
+    capabilities=$(iw phy "$phy" info 2>/dev/null) || { ap_problem "Could not read radio capabilities."; return 1; }
+    printf '%s\n' "$capabilities" | grep -Eq '^[[:space:]]*\*[[:space:]]+AP[[:space:]]*$' ||
+        { ap_problem "Radio does not advertise AP support."; return 1; }
+    if supports_concurrent && [ ! -e /sys/class/net/tobi-ap0 ]; then
+        iface=tobi-ap0
+        mac=$(cat "/sys/class/net/$primary/address") || return
+        original=$((0x${mac%%:*}))
+        first=$(( (original | 2) & 254 ))
+        last=$((0x${mac##*:}))
+        # With an already-local station address, change one more bit to
+        # ensure the AP has its own MAC.
+        [ "$original" != "$first" ] || last=$((last ^ 1))
+        middle=${mac#*:}
+        address=$(printf '%02x:%s:%02x' "$first" "${middle%:*}" "$last")
+        if iw dev "$primary" interface add "$iface" type __ap; then
+            if ip link set dev "$iface" address "$address"; then
+                serve
+                result=$?
+                iw dev "$iface" del || return
+                # Route changes or a completed AP session retry the VIF.
+                [ "$result" != 3 ] && [ "$result" != 0 ] || return
+            else
+                iw dev "$iface" del || return
+            fi
+        fi
+    fi
+    iface=$primary
+    serve
+)
+
+for tool in iw ip hostapd hostapd_cli dnsmasq; do
+    command -v "$tool" >/dev/null || { echo "Setup AP requires $tool"; exit 1; }
+done
+while :; do
+    found_radio=
+    for wireless in /sys/class/net/*/phy80211; do
+        [ -e "$wireless" ] || continue
+        path=${wireless%/phy80211}
+        iface=${path##*/}
+        valid_iface "$iface" || continue
+        [ "$iface" != tobi-ap0 ] || continue
+        found_radio=1
+        waiting=
+        serve_radio "$iface"
+    done
+    if [ -z "$found_radio" ] && [ -z "$waiting" ]; then
+        echo "Setup AP waiting for a Wi-Fi radio."
+        waiting=1
+    fi
+    sleep 3
+done

@@ -1,0 +1,54 @@
+#!/bin/sh
+# Keep DNS for each lease. Selecting by the kernel's default route order also
+# restores station DNS when the preferred Ethernet cable is removed.
+set -f
+case "${interface:-}" in ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*) exit 1 ;; esac
+state=/run/tobi-dhcp
+mkdir -p "$state" || exit 1
+exec 9>"$state/lock"
+flock -x 9 || exit 1
+
+case "$2" in
+    deconfig) rm -f "$state/$interface.dns" "$state/$interface.wired" ;;
+    bound|renew)
+        {
+            case "${domain:-}" in
+                ''|*[!a-zA-Z0-9.-]*) ;;
+                *) printf 'search %s\n' "$domain" ;;
+            esac
+            for resolver in ${dns:-}; do
+                case "$resolver" in *[!0-9.]*) continue ;; esac
+                printf 'nameserver %s\n' "$resolver"
+            done
+        } >"$state/$interface.dns"
+        if [ "$1" = wired ]; then
+            printf '%s\n' "$interface $ip ${router:-} ${dns:-}" >"$state/$interface.wired"
+        fi
+        ;;
+    *) exit 1 ;;
+esac
+
+routes=$(ip -4 route show default | awk '{ for (i=1; i<NF; i++) if ($i=="dev") {print $(i+1); break} }')
+: >"$state/resolv.next"
+: >"$state/uplink.next"
+for iface in $routes; do
+    grep -qs '^nameserver ' "$state/$iface.dns" || continue
+    cat "$state/$iface.dns" >"$state/resolv.next"
+    if [ -f "$state/$iface.wired" ]; then
+        cat "$state/$iface.wired" >"$state/uplink.next"
+    fi
+    break
+done
+# DHCP can also supply a nameserver for an isolated LAN without a gateway.
+if [ ! -s "$state/resolv.next" ]; then
+    set +f
+    for config in "$state"/*.dns; do
+        grep -qs '^nameserver ' "$config" || continue
+        cat "$config" >"$state/resolv.next"
+        break
+    done
+fi
+if ! cmp -s "$state/resolv.next" /etc/resolv.conf; then
+    cat "$state/resolv.next" >/etc/resolv.conf || exit 1
+fi
+mv "$state/uplink.next" "$state/wired-uplink"

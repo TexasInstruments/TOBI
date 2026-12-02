@@ -141,8 +141,19 @@ pub fn load_catalog(source: &str) -> anyhow::Result<Catalog> {
 }
 
 pub fn load_catalog_with_proxy(source: &str, proxy: Option<&str>) -> anyhow::Result<Catalog> {
+    load_catalog_with_timeout(source, proxy, None)
+}
+
+pub(crate) fn load_catalog_with_timeout(
+    source: &str,
+    proxy: Option<&str>,
+    timeout: Option<std::time::Duration>,
+) -> anyhow::Result<Catalog> {
     let text = if source.starts_with("http://") || source.starts_with("https://") {
         let mut client = reqwest::blocking::Client::builder();
+        if let Some(timeout) = timeout {
+            client = client.timeout(timeout);
+        }
         if let Some(proxy) = proxy.filter(|proxy| !proxy.trim().is_empty()) {
             client = client.proxy(reqwest::Proxy::all(proxy).context("proxy URL is invalid")?);
         }

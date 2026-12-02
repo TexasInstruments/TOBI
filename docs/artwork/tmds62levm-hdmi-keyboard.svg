@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="640" viewBox="0 0 1000 640">
+  <title>Using TOBI with an HDMI display and a USB keyboard on the TMDS62LEVM</title>
+  <desc>Connect the monitor to HDMI J13 on the left and the keyboard to USB-A J15 on the right. Plug the powered USB-C cable into J17 below HDMI. LD8, LD5 and LD6 light up as the plug seats and stay on. LD9 blinks once Linux starts.</desc>
+  <defs>
+    <linearGradient id="metal" x2="0" y2="1">
+      <stop stop-color="#717e81"/><stop offset=".14" stop-color="#dde3e1"/><stop offset=".36" stop-color="#c4cdcb"/>
+      <stop offset=".60" stop-color="#e8edeb"/><stop offset=".83" stop-color="#aab6b5"/><stop offset="1" stop-color="#687778"/>
+    </linearGradient>
+    <linearGradient id="hdmiShell" x2="0" y2="1">
+      <stop stop-color="#6a6048"/><stop offset=".10" stop-color="#ddcba0"/><stop offset=".44" stop-color="#eee4cb"/>
+      <stop offset=".73" stop-color="#c9ba94"/><stop offset=".93" stop-color="#e0cfa7"/><stop offset="1" stop-color="#897959"/>
+    </linearGradient>
+    <linearGradient id="boot" x2="0" y2="1">
+      <stop stop-color="#222828"/><stop offset=".13" stop-color="#545c5c"/><stop offset=".34" stop-color="#444b4b"/>
+      <stop offset=".78" stop-color="#303738"/><stop offset="1" stop-color="#191f20"/>
+    </linearGradient>
+    <linearGradient id="keyboardBoot" x2="0" y2="1">
+      <stop stop-color="#273034"/><stop offset=".15" stop-color="#58656a"/><stop offset=".38" stop-color="#4a5459"/>
+      <stop offset=".78" stop-color="#3d494e"/><stop offset="1" stop-color="#283136"/>
+    </linearGradient>
+    <filter id="cableShadow" x="-15%" y="-60%" width="135%" height="230%">
+      <feDropShadow dx="0" dy="3" stdDeviation="2.1" flood-color="#243331" flood-opacity=".20"/>
+    </filter>
+    <filter id="boardShadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#1a342b" flood-opacity=".17"/>
+    </filter>
+    <style>
+      text {font-family:Arial,Helvetica,sans-serif;}
+      .name {font-size:28px;font-weight:700;letter-spacing:-.7px;fill:#1e2526;}
+      .part {font-size:18px;fill:#465458;}
+      .leader {fill:none;stroke:#526368;stroke-width:1.6;stroke-linejoin:round;}
+      .pin {fill:white;stroke:#526368;stroke-width:2;}
+      .action {font-size:32px;font-weight:600;letter-spacing:-.55px;fill:white;}
+      .number {font-size:24px;font-weight:600;fill:white;text-anchor:middle;}
+    </style>
+    <circle id="step" cx="55" cy="598" r="19.5" fill="none" stroke="#d0d5d3" stroke-width="1.5"/>
+  </defs>
+  <rect width="1000" height="640" fill="#fafbf9"/>
+
+  <!-- Each plug is drawn looking down, with its nose at the local origin. The
+       real jack shell covers the metal when the shoulder reaches the board. -->
+  <g aria-label="HDMI Type-A plug from the monitor">
+    <animateTransform attributeName="transform" type="translate" values="148 288;148 288;268 288;268 288"
+      keyTimes="0;.079;.268;1" calcMode="spline" keySplines="0 0 1 1;.42 0 .23 1;0 0 1 1" dur="12s" fill="freeze"/>
+    <g filter="url(#cableShadow)">
+      <path d="M-100 0C-145 0 -154 2 -188 13S-257 28 -335 24" fill="none" stroke="#222729" stroke-width="17" stroke-linecap="round"/>
+      <path d="M-100 -.7C-145 -.7 -154 1.3 -188 12.3S-257 27.3 -335 23.3" fill="none" stroke="#41494a" stroke-width="12"/>
+      <path d="M-100 -4C-145 -4 -154 -2 -188 9S-257 24 -335 20" fill="none" stroke="#6c7573" stroke-width="2.1" opacity=".68"/>
+      <!-- HDMI Type-A shell with the folded edge and contact retention stamps. -->
+      <path d="M-28 -23H-3l3 2V19l-3 3h-25z" fill="url(#hdmiShell)" stroke="#817961" stroke-width="1.2"/>
+      <path d="M-24 -20h20M-24 19h20M-3 -20V18" fill="none" stroke="#fff6da" stroke-width="1.1" opacity=".82"/>
+      <path d="M-13 -12.5h5l-1.4 2.1H-13zM-13 10.4h3.6l1.4 2.1h-5z" fill="#8a826c"/>
+      <path d="M-109 -9l31 -4.2v26.4L-109 9q-3 0 -3 -3V-6q0 -3 3 -3z" fill="url(#boot)" stroke="#2d3333"/>
+      <path d="M-103 -8.8v17.6m5 -18.3v19m5 -19.6v20.4m5 -21.2V11" fill="none" stroke="#242b2a" stroke-width="1.8"/>
+      <path d="M-22.5 -23q0 -3.5 -4 -3.5h-30q-6 0 -11 3.4l-13.5 9q-3 2 -3 5V9q0 3 3 5l13.5 9q5 3.5 11 3.5h30q4 0 4 -3.5z" fill="url(#boot)" stroke="#262c2c" stroke-width="1.4"/>
+      <path d="M-26 -22.8h-29q-5 0 -9.7 2.7l-12 8m50.7 34.5h-30" stroke="#89918e" stroke-width="1" fill="none" opacity=".6"/>
+      <rect x="-33" y="-24.6" width="2.4" height="49.2" rx="1.2" fill="#262e2e" opacity=".67"/>
+      <path d="M-44 -17h-11l-10 6m21 -1h-9l-10 6m19 -1h-7l-10 6" stroke="#2c3333" fill="none" stroke-width="1.4"/>
+    </g>
+  </g>
+
+  <g aria-label="USB Type-A plug from the keyboard">
+    <animateTransform attributeName="transform" type="translate" values="1024 340;1024 340;896 340;896 340;718 340;718 340"
+      keyTimes="0;.306;.382;.406;.571;1" calcMode="spline"
+      keySplines="0 0 1 1;.29 0 .32 1;0 0 1 1;.4 0 .24 1;0 0 1 1" dur="12s" fill="freeze"/>
+    <g filter="url(#cableShadow)">
+      <path d="M85 0c38 0 53 -2 77 -9s49 -11 76 -11h98" fill="none" stroke="#303a3e" stroke-width="10" stroke-linecap="round"/>
+      <path d="M85 -1c38 0 53 -2 77 -9s49 -11 76 -11h98" fill="none" stroke="#526066" stroke-width="6"/>
+      <path d="M85 -2.5c38 0 53 -2 77 -9s49 -11 76 -11h98" fill="none" stroke="#91a09f" stroke-width="1.3" opacity=".55"/>
+      <!-- USB-A shell with its two rectangular latch holes. -->
+      <path d="M2 -18h35v36H2q-2 0 -2 -2v-32q0 -2 2 -2z" fill="url(#metal)" stroke="#7f8b8d" stroke-width="1.2"/>
+      <path d="M2 -15.2h32M2 15.4h32" fill="none" stroke="#fafbf7" stroke-width=".9"/>
+      <g fill="#465357" stroke="#9aa6a6" stroke-width=".9">
+        <rect x="9" y="-11" width="7.7" height="5.8" rx=".65"/><rect x="9" y="5.2" width="7.7" height="5.8" rx=".65"/>
+      </g>
+      <path d="M74 -9l22 2.7q2 .3 2 2v8.6q0 2 -2 2.2L74 9z" fill="url(#keyboardBoot)" stroke="#344044"/>
+      <path d="M82 -7.6v15.2m4.8 -14.5V7m4.4 -13.2v12.4" fill="none" stroke="#2c363a" stroke-width="1.6"/>
+      <path d="M31 -20.8h31q6 0 10 3.2l7.7 6.7q1.3 1.1 1.3 4.2V7q0 3 -1.3 4.2L72 17.6q-4 3.2 -10 3.2H31q-2 0 -2 -2v-37.6q0 -2 2 -2z" fill="url(#keyboardBoot)" stroke="#293336" stroke-width="1.2"/>
+      <path d="M32 -17.7h29q5 0 9 3.3M32 17.8h29" fill="none" stroke="#9aabaa" opacity=".6"/>
+      <path d="M34 -18v36" stroke="#283438" opacity=".7" stroke-width="1.8"/>
+      <!-- Embossed USB mark on the overmold, pointing toward the jack. -->
+      <g fill="none" stroke="#899496" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M65 0H43m16 0 -4.6 -5.3h-4.6M54 0l-4.2 5.2H46"/>
+      </g>
+      <path d="M41 0l4 -2.3v4.6z" fill="#899496"/>
+      <circle cx="65" cy="0" r="2.1" fill="#899496"/><circle cx="49.5" cy="-5.3" r="1.5" fill="#899496"/>
+      <rect x="44" y="3.8" width="3" height="3" fill="#899496"/>
+    </g>
+  </g>
+
+  <g aria-label="Powered USB-C cable" transform="translate(-8 423.5)">
+    <animateTransform id="insert-power" attributeName="transform" type="translate" begin="7.52s" dur="2.68s"
+      values="-8 423.5;132 423.5;132 423.5;258 423.5" keyTimes="0;.34;.43;1" calcMode="spline"
+      keySplines=".32 0 .35 1;0 0 1 1;.40 0 .23 1" fill="freeze"/>
+    <g filter="url(#cableShadow)">
+      <path d="M-86 0C-130 0 -155 1 -184 14S-259 34 -342 28" fill="none" stroke="#202727" stroke-width="15" stroke-linecap="round"/>
+      <path d="M-86 -1C-130 -1 -155 0 -184 13S-259 33 -342 27" fill="none" stroke="#394142" stroke-width="11" stroke-linecap="round"/>
+      <path d="M-86 -4C-130 -4 -155 -3 -184 10S-259 30 -342 24" fill="none" stroke="#626a69" stroke-width="2" opacity=".66"/>
+      <path d="M-25 -11.9H-3q3 0 3 2.8V9q0 2.9 -3 2.9h-22z" fill="url(#metal)" stroke="#808d8e"/>
+      <path d="M-18 -9.8h15M-18 9.5H-4" fill="none" stroke="#f5f7f5"/>
+      <path d="M-96 -7.4l21 -3 -1 20.8 -20 -3.6z" fill="url(#boot)" stroke="#2d3637"/>
+      <path d="M-89 -7.5l1.3 15M-84 -8.4l1.5 16.8" stroke="#242c2d" fill="none" stroke-width="1.4"/>
+      <path d="M-19 -14.2q0 -2.6 -3.5 -2.6H-64q-5 0 -8 2.6l-6.5 4.9v18.6L-72 14q3 2.7 8 2.7h41.5q3.5 0 3.5 -2.6z" fill="url(#boot)" stroke="#232a29" stroke-width="1.15"/>
+      <path d="M-22 -13.5h-41q-6 0 -9 3M-22 13.2h-41" stroke="#86908d" opacity=".47" fill="none"/>
+      <rect x="-28" y="-15" width="2.3" height="30" rx="1" fill="#282e2e" opacity=".65"/>
+    </g>
+  </g>
+
+  <image href="tmds62levm-top.png" x="-28.976" y="-3.564" width="1034" height="581.625" filter="url(#boardShadow)"/>
+  <!-- The LED fade starts at the last plug position; absolute time also works when frames are sampled by seeking. -->
+  <g transform="translate(-28.976 -3.564) scale(.517)" aria-label="J17 power and board status LEDs">
+    <use href="tmds62levm-indicators.svg#ld8" opacity="0">
+      <animate id="power-on" attributeName="opacity" begin="10.2s" dur=".16s" from="0" to="1" fill="freeze"/>
+    </use>
+    <use href="tmds62levm-indicators.svg#ld5" opacity="0">
+      <animate attributeName="opacity" begin="power-on.begin+0.26s" dur=".16s" from="0" to="1" fill="freeze"/>
+    </use>
+    <use href="tmds62levm-indicators.svg#ld6" opacity="0">
+      <animate attributeName="opacity" begin="power-on.begin+0.52s" dur=".16s" from="0" to="1" fill="freeze"/>
+    </use>
+    <use href="tmds62levm-indicators.svg#ld9" opacity="0">
+      <animate attributeName="opacity" begin="power-on.begin+1.1s" dur="3s"
+        values="0;1;1;0;0;1;1;0;0;1;1" keyTimes="0;.08;.16;.23;.39;.47;.55;.62;.80;.88;1" fill="freeze"/>
+    </use>
+  </g>
+  <text x="32" y="48" font-size="20" font-weight="700" fill="#202729">TMDS62LEVM</text>
+  <text x="32" y="72" font-size="18" fill="#526064">Top view</text>
+  <g aria-label="HDMI display connector J13">
+    <text x="32" y="189" class="name">HDMI display</text>
+    <text x="33" y="215" class="part">J13 · HDMI Type-A</text>
+    <path class="leader" d="M155 230h65l30 30"/><circle class="pin" cx="250" cy="260" r="3.5"/>
+  </g>
+  <g aria-label="USB-A host connector J15">
+    <text x="785" y="240" class="name">USB keyboard</text>
+    <text x="786" y="266" class="part">J15 · USB Type-A</text>
+    <path class="leader" d="M805 280h-20l-37 36"/><circle class="pin" cx="748" cy="316" r="3.5"/>
+  </g>
+  <g aria-label="Power-only USB-C connector J17">
+    <text x="32" y="348" class="name">USB-C power</text>
+    <text x="33" y="374" class="part">J17 · Power only</text>
+    <path class="leader" d="M161 385h64l26 26"/><circle class="pin" cx="251" cy="411" r="3.5"/>
+  </g>
+
+  <rect y="554" width="1000" height="86" fill="#24292a"/>
+  <rect y="554" width="1000" height="3" fill="#b92529"/>
+  <g>
+    <animate attributeName="opacity" values="1;1;0;0" keyTimes="0;.287;.306;1" dur="12s" fill="freeze"/>
+    <use href="#step"/><text x="55" y="606" class="number">1</text>
+    <text x="95" y="608" class="action">Connect the monitor to HDMI J13.</text>
+  </g>
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;.303;.322;.604;.623;1" dur="12s" fill="freeze"/>
+    <use href="#step"/><text x="55" y="606" class="number">2</text>
+    <text x="95" y="608" class="action">Plug the keyboard into USB-A J15.</text>
+  </g>
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;.620;.639;1" dur="12s" fill="freeze"/>
+    <animate attributeName="opacity" begin="power-on.begin+0.70s" dur=".18s" from="1" to="0" fill="freeze"/>
+    <use href="#step"/><text x="55" y="606" class="number">3</text>
+    <text x="95" y="608" class="action">Plug the powered USB-C cable into J17.</text>
+  </g>
+  <g opacity="0" aria-label="Powered board">
+    <animate attributeName="opacity" begin="power-on.begin+0.88s" dur=".18s" from="0" to="1" fill="freeze"/>
+    <text x="32" y="591" class="action">LD8, LD5 and LD6 stay on.</text>
+    <text x="32" y="627" class="action">LD9 blinks once Linux starts.</text>
+  </g>
+</svg>

@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
-#[cfg(target_os = "linux")]
-use std::fs;
-use std::process::Command;
-use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, bail};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::board::{self, DetectedBoard};
 use crate::boot_source::{boot_target_identity, current_boot_target};
@@ -17,8 +17,14 @@ use crate::installer::{InstallEvent, InstallRequest, RunMode, reboot_now, start_
 use crate::manifest::{self, Catalog, ImageEntry};
 use crate::memory::{MemoryCheck, check_image_memory};
 use crate::update::available_update;
+use crate::wifi::{self, Network, Security};
 
 pub const TI_PROXY_URL: &str = "http://webproxy.ext.ti.com:80";
+pub(crate) const PORTAL_NETWORK_READY: &str = "/run/tobi-portal-network-ready";
+const WIRED_NETWORK_READY: &str = "/run/tobi-network-ready";
+const WIRED_NETWORK_DONE: &str = "/run/tobi-network-done";
+const CATALOG_RETRY_TIMEOUT: Duration = Duration::from_secs(15);
+const SYNC_CLOCK_HELPER: &str = "/usr/share/tobi/sync-clock";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Screen {
@@ -32,6 +38,7 @@ pub enum Screen {
     Complete,
     Error,
     ProxyConfig,
+    WifiConfig,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +61,14 @@ pub struct SystemStatus {
     pub time: String,
     pub ip: String,
     pub ethernet: String,
+    pub ethernet_link: crate::network::LinkState,
+    pub ethernet_ip: Option<String>,
+}
+
+pub struct NetworkLogView {
+    pub text: String,
+    pub row: u16,
+    pub column: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,6 +82,49 @@ pub enum ProxyConfigField {
 pub enum ProxyMode {
     Ti,
     Manual,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WifiConfigField {
+    Networks,
+    Ssid,
+    Password,
+}
+
+struct WifiConfig {
+    field: WifiConfigField,
+    ssid: String,
+    password: Zeroizing<String>,
+    password_required: bool,
+    networks: Vec<Network>,
+    network_index: usize,
+    return_to: Screen,
+    notice: Option<String>,
+    work: Option<WifiWork>,
+    station: Option<wifi::Station>,
+}
+
+type WifiScan = (Vec<Network>, Option<wifi::Station>);
+
+enum WifiWork {
+    Scan(Receiver<anyhow::Result<WifiScan>>),
+    Connect(Receiver<WifiConnectEvent>),
+}
+
+enum WifiConnectEvent {
+    SyncingClock,
+    LoadingCatalog,
+    Finished(anyhow::Result<WifiConnection>),
+}
+
+enum StartupCatalog {
+    WaitingForNetwork,
+    Loading(Receiver<anyhow::Result<Catalog>>),
+}
+
+struct WifiConnection {
+    address: String,
+    catalog: Option<anyhow::Result<Catalog>>,
 }
 
 #[derive(Clone, Debug)]
@@ -100,11 +158,16 @@ pub struct App {
     run_mode: RunMode,
     allow_write: bool,
     manifest_source: String,
+    catalog_unavailable: bool,
+    startup_catalog: Option<StartupCatalog>,
+    catalog_retry: Option<Receiver<anyhow::Result<Catalog>>>,
+    catalog_time_only: bool,
     proxy_url: Option<String>,
     proxy_input: String,
     proxy_time_input: String,
     proxy_config_field: ProxyConfigField,
     proxy_mode: ProxyMode,
+    wifi: WifiConfig,
     screen: Screen,
     update_checked: bool,
     update_image: Option<ImageEntry>,
@@ -126,9 +189,13 @@ pub struct App {
     warning: Option<String>,
     install_rx: Option<Receiver<InstallEvent>>,
     runner: RunnerGame,
+    setup_ap: Option<crate::portal::SetupAp>,
+    station_address: Option<std::net::Ipv4Addr>,
+    network_ready: [Option<SystemTime>; 2],
     system_status: SystemStatus,
     system_status_refreshed_at: Option<Instant>,
     system_status_override: Option<SystemStatus>,
+    network_log: Option<NetworkLogView>,
 }
 
 impl App {
@@ -158,12 +225,28 @@ impl App {
             custom_images: Vec::new(),
             run_mode,
             allow_write,
+            catalog_unavailable: warning.is_some() && manifest::is_remote_source(&manifest_source),
             manifest_source,
+            startup_catalog: None,
+            catalog_retry: None,
+            catalog_time_only: false,
             proxy_input: proxy_url.clone().unwrap_or_default(),
             proxy_time_input: current_utc_datetime_input(),
             proxy_config_field: ProxyConfigField::Time,
             proxy_mode: ProxyMode::Ti,
             proxy_url,
+            wifi: WifiConfig {
+                field: WifiConfigField::Networks,
+                ssid: String::new(),
+                password: Zeroizing::default(),
+                password_required: false,
+                networks: Vec::new(),
+                network_index: 0,
+                return_to: Screen::Welcome,
+                notice: None,
+                work: None,
+                station: None,
+            },
             screen: Screen::Welcome,
             update_checked: false,
             update_image: None,
@@ -185,9 +268,13 @@ impl App {
             warning,
             install_rx: None,
             runner: RunnerGame::default(),
+            setup_ap: crate::portal::SetupAp::read(run_mode),
+            station_address: None,
+            network_ready: [None; 2],
             system_status: read_system_status(),
             system_status_refreshed_at: Some(Instant::now()),
             system_status_override: None,
+            network_log: None,
         }
     }
 
@@ -323,6 +410,181 @@ impl App {
         self.proxy_url.as_deref()
     }
 
+    pub fn proxy_status(&self) -> String {
+        if let Some(proxy) = self
+            .configured_proxy_url()
+            .filter(|proxy| !proxy.trim().is_empty())
+        {
+            let name = if proxy == TI_PROXY_URL {
+                "TI"
+            } else {
+                "manual"
+            };
+            return format!("{name} ({})", proxy_url_for_display(proxy));
+        }
+        if [
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ]
+        .iter()
+        .any(|name| std::env::var(name).is_ok_and(|value| !value.trim().is_empty()))
+        {
+            return "environment (depends on URL / NO_PROXY)".to_string();
+        }
+        "none configured".to_string()
+    }
+
+    pub fn defer_startup_catalog(&mut self) {
+        self.catalog_unavailable = true;
+        self.startup_catalog = Some(StartupCatalog::WaitingForNetwork);
+    }
+
+    pub fn poll_startup_catalog(&mut self) {
+        self.poll_time_catalog_retry();
+        if !matches!(self.screen, Screen::Welcome | Screen::ImageSelect)
+            || self.network_log.is_some()
+        {
+            return;
+        }
+        match &self.startup_catalog {
+            Some(StartupCatalog::WaitingForNetwork) => {
+                if self.network_ready.iter().any(Option::is_some) {
+                    self.startup_catalog = self
+                        .fetch_catalog_in_background()
+                        .ok()
+                        .map(StartupCatalog::Loading);
+                } else if Path::new(WIRED_NETWORK_DONE).is_file() {
+                    self.startup_catalog = None;
+                }
+            }
+            Some(StartupCatalog::Loading(receiver)) => match receiver.try_recv() {
+                Ok(Ok(catalog)) => {
+                    let selected = if self.screen == Screen::ImageSelect {
+                        self.selected_catalog_image().map(|image| image.id.clone())
+                    } else {
+                        None
+                    };
+                    self.replace_catalog(catalog);
+                    if let Some(selected) = selected
+                        && let Some(index) = self
+                            .catalog
+                            .images
+                            .iter()
+                            .position(|image| image.id == selected)
+                    {
+                        // The user may be preparing to select a local image.
+                        self.image_index = index;
+                    }
+                }
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => self.startup_catalog = None,
+                Err(TryRecvError::Empty) => {}
+            },
+            None => {}
+        }
+    }
+
+    fn fetch_catalog_in_background(&self) -> std::io::Result<Receiver<anyhow::Result<Catalog>>> {
+        let source = self.manifest_source.clone();
+        let proxy = self.proxy_url.clone();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("tobi-catalog".into())
+            .spawn(move || {
+                let catalog = manifest::load_catalog_with_timeout(
+                    &source,
+                    proxy.as_deref(),
+                    Some(CATALOG_RETRY_TIMEOUT),
+                );
+                let _ = sender.send(catalog);
+            })?;
+        Ok(receiver)
+    }
+
+    pub fn catalog_status(&self) -> &'static str {
+        if self.catalog_retry.is_some() {
+            "loading online"
+        } else if let Some(startup) = &self.startup_catalog {
+            match startup {
+                StartupCatalog::WaitingForNetwork => "waiting for network",
+                StartupCatalog::Loading(_) => "loading online",
+            }
+        } else if self.catalog_unavailable {
+            "unavailable (local images only)"
+        } else if manifest::is_remote_source(&self.manifest_source) {
+            "loaded online"
+        } else {
+            "loaded from local file"
+        }
+    }
+
+    pub fn can_configure_proxy(&self) -> bool {
+        matches!(self.screen, Screen::Welcome | Screen::ImageSelect)
+    }
+
+    pub fn network_log_path(&self) -> Option<&'static str> {
+        let path = crate::network_log::NETWORK_LOG_PATH;
+        std::path::Path::new(path).is_file().then_some(path)
+    }
+
+    pub fn network_log(&self) -> Option<&NetworkLogView> {
+        self.network_log.as_ref()
+    }
+
+    pub fn open_network_log(&mut self) {
+        self.network_log = Some(NetworkLogView {
+            text: crate::network_log::capture(),
+            row: 0,
+            column: 0,
+        });
+    }
+
+    pub fn close_network_log(&mut self) {
+        self.network_log = None;
+        if self.screen == Screen::Complete {
+            self.success_completed_at = Some(Instant::now());
+        }
+    }
+
+    pub fn scroll_network_log(&mut self, rows: i16, columns: i16) {
+        if let Some(log) = self.network_log.as_mut() {
+            let max_row = log
+                .text
+                .lines()
+                .count()
+                .saturating_sub(1)
+                .min(u16::MAX as usize) as u16;
+            let max_column = log
+                .text
+                .lines()
+                .map(|line| line.chars().count())
+                .max()
+                .unwrap_or(0)
+                .saturating_sub(1)
+                .min(u16::MAX as usize) as u16;
+            log.row = log.row.saturating_add_signed(rows).min(max_row);
+            log.column = log.column.saturating_add_signed(columns).min(max_column);
+        }
+    }
+
+    pub fn jump_network_log(&mut self, to_end: bool) {
+        if let Some(log) = self.network_log.as_mut() {
+            log.row = if to_end {
+                log.text
+                    .lines()
+                    .count()
+                    .saturating_sub(1)
+                    .min(u16::MAX as usize) as u16
+            } else {
+                0
+            };
+            log.column = 0;
+        }
+    }
+
     pub fn proxy_time_input(&self) -> &str {
         &self.proxy_time_input
     }
@@ -354,11 +616,18 @@ impl App {
         self.runner.set_viewport_width(width);
     }
 
+    pub fn station_address(&self) -> Option<std::net::Ipv4Addr> { self.station_address }
+
+    pub fn setup_ap(&self) -> Option<&crate::portal::SetupAp> {
+        self.setup_ap.as_ref()
+    }
+
     pub fn system_status(&self) -> &SystemStatus {
         &self.system_status
     }
 
     pub fn start_proxy_setup_test(&mut self, warning: String) {
+        self.catalog_unavailable = true;
         self.system_status_override = Some(proxy_test_system_status());
         self.refresh_system_status_now();
         self.start_proxy_config();
@@ -368,7 +637,7 @@ impl App {
     }
 
     pub fn can_quit(&self) -> bool {
-        self.screen != Screen::Installing
+        !matches!(self.screen, Screen::Installing | Screen::WifiConfig)
     }
 
     pub fn can_reboot_after_complete(&self) -> bool {
@@ -399,6 +668,9 @@ impl App {
     }
 
     pub fn auto_reboot_if_due(&mut self) {
+        if self.network_log.is_some() {
+            return;
+        }
         if self.complete_auto_reboot_seconds() == Some(0) {
             self.reboot_or_start_over();
         }
@@ -523,6 +795,7 @@ impl App {
             }
             Screen::Complete | Screen::Error => self.start_over(),
             Screen::ProxyConfig => self.cancel_proxy_config(),
+            Screen::WifiConfig => self.back_wifi_config(),
             _ => {}
         }
     }
@@ -572,7 +845,9 @@ impl App {
             Screen::Confirm => self.start_install(),
             Screen::Complete => self.reboot_or_start_over(),
             Screen::Error => self.start_over(),
+            Screen::ProxyConfig if self.catalog_time_only => self.retry_catalog_with_manual_time(),
             Screen::ProxyConfig => self.apply_proxy_config(),
+            Screen::WifiConfig => self.submit_wifi_config(),
             _ => {}
         }
     }
@@ -681,7 +956,422 @@ impl App {
         self.status = "TOBI update skipped. Choose an operating system image.".to_string();
     }
 
+    pub fn can_configure_wifi(&self) -> bool {
+        matches!(self.screen, Screen::Welcome | Screen::ImageSelect)
+            && match self.run_mode {
+                RunMode::Live => wifi::available(),
+                RunMode::Mock => self.board.id.as_deref() == Some("tmds62levm"),
+            }
+    }
+
+    pub fn start_wifi_config(&mut self) {
+        if !self.can_configure_wifi() {
+            return;
+        }
+        self.wifi.return_to = self.screen;
+        self.warning = None;
+        self.wifi.field = WifiConfigField::Networks;
+        self.wifi.ssid.clear();
+        self.wifi.password.zeroize();
+        self.wifi.password_required = false;
+        self.wifi.networks.clear();
+        self.wifi.network_index = 0;
+        self.wifi.notice = None;
+        self.screen = Screen::WifiConfig;
+        self.rescan_wifi();
+    }
+
+    pub fn rescan_wifi(&mut self) {
+        if !self.can_select_wifi_network() {
+            return;
+        }
+        let run_mode = self.run_mode;
+        let station = self.wifi.station.take();
+        let (sender, receiver) = mpsc::channel();
+        let started = std::thread::Builder::new()
+            .name("tobi-wifi-scan".to_string())
+            .spawn(move || {
+                let result = match run_mode {
+                    RunMode::Live => wifi::scan(station)
+                        .map(|(networks, station)| (networks, Some(station))),
+                    RunMode::Mock => Ok((
+                        [
+                            ("Workshop Wi-Fi", -39, Security::Personal),
+                            ("Guest Wi-Fi", -52, Security::Open),
+                            ("Enterprise Wi-Fi", -67, Security::Unsupported),
+                        ]
+                        .into_iter()
+                        .map(|(ssid, signal_dbm, security)| Network {
+                            ssid: ssid.to_string(),
+                            signal_dbm,
+                            security,
+                        })
+                        .collect(),
+                        None,
+                    )),
+                };
+                let _ = sender.send(result);
+            });
+        match started {
+            Ok(_) => {
+                self.wifi.work = Some(WifiWork::Scan(receiver));
+                self.status = match run_mode {
+                    RunMode::Live => "Scanning for Wi-Fi networks. Single-role adapters pause the setup AP.",
+                    RunMode::Mock => "Scanning for Wi-Fi networks…",
+                }
+                .to_string();
+            }
+            Err(_) => {
+                self.status = "Could not start the Wi-Fi scan. Try again or enter an SSID manually."
+                    .to_string()
+            }
+        }
+    }
+
+    pub fn wifi_config_field(&self) -> WifiConfigField {
+        self.wifi.field
+    }
+
+    pub fn wifi_networks(&self) -> &[Network] {
+        &self.wifi.networks
+    }
+
+    pub fn wifi_network_index(&self) -> usize {
+        self.wifi.network_index
+    }
+
+    pub fn wifi_ssid(&self) -> &str {
+        &self.wifi.ssid
+    }
+
+    pub fn wifi_password_len(&self) -> usize {
+        self.wifi.password.chars().count()
+    }
+
+    pub fn wifi_password_required(&self) -> bool {
+        self.wifi.password_required
+    }
+
+    pub fn wifi_notice(&self) -> Option<&str> {
+        self.wifi.notice.as_deref()
+    }
+
+    pub fn wifi_busy(&self) -> bool {
+        self.wifi.work.is_some()
+    }
+
+    pub fn wifi_scanning(&self) -> bool {
+        matches!(self.wifi.work, Some(WifiWork::Scan(_)))
+    }
+
+    fn can_select_wifi_network(&self) -> bool {
+        self.screen == Screen::WifiConfig
+            && self.wifi.field == WifiConfigField::Networks
+            && !self.wifi_busy()
+    }
+
+    pub fn move_wifi_network(&mut self, forward: bool) {
+        if !self.can_select_wifi_network() || self.wifi.networks.is_empty() {
+            return;
+        }
+        self.wifi.network_index = if forward {
+            (self.wifi.network_index + 1).min(self.wifi.networks.len() - 1)
+        } else {
+            self.wifi.network_index.saturating_sub(1)
+        };
+    }
+
+    pub fn select_wifi_network(&mut self, index: usize) {
+        if !self.can_select_wifi_network() {
+            return;
+        }
+        let Some(network) = self.wifi.networks.get(index) else {
+            self.status = if self.wifi.networks.is_empty() {
+                wifi_scan_status(false).to_string()
+            } else {
+                "Choose a number from the Wi-Fi list.".to_string()
+            };
+            return;
+        };
+        self.wifi.network_index = index;
+        if network.security == Security::Unsupported {
+            self.status =
+                "This network uses an authentication method TOBI does not support.".to_string();
+            return;
+        }
+        self.wifi.ssid.clone_from(&network.ssid);
+        self.wifi.password.zeroize();
+        self.wifi.password_required = network.security == Security::Personal;
+        if self.wifi.password_required {
+            self.wifi.field = WifiConfigField::Password;
+            self.status = "Enter the Wi-Fi password.".to_string();
+        } else {
+            self.start_wifi_connection();
+        }
+    }
+
+    pub fn start_manual_wifi(&mut self) {
+        if !self.can_select_wifi_network() {
+            return;
+        }
+        self.wifi.field = WifiConfigField::Ssid;
+        self.wifi.ssid.clear();
+        self.wifi.password.zeroize();
+        self.wifi.password_required = false;
+        self.status = "Enter your Wi-Fi network name.".to_string();
+    }
+
+    pub fn back_wifi_config(&mut self) {
+        if self.wifi_busy() {
+            return;
+        }
+        self.wifi.password.zeroize();
+        self.wifi.password_required = false;
+        if self.wifi.field == WifiConfigField::Networks {
+            self.wifi.station = None;
+            self.screen = self.wifi.return_to;
+            self.status = "Wi-Fi setup canceled.".to_string();
+        } else {
+            self.wifi.field = WifiConfigField::Networks;
+            self.status = wifi_scan_status(!self.wifi.networks.is_empty()).to_string();
+        }
+    }
+
+    pub fn next_wifi_field(&mut self) {
+        if self.wifi_busy() || self.wifi.password_required {
+            return;
+        }
+        self.wifi.field = match self.wifi.field {
+            WifiConfigField::Networks => return,
+            WifiConfigField::Ssid if self.wifi.ssid.is_empty() => {
+                self.status = "Enter your Wi-Fi network name first.".to_string();
+                return;
+            }
+            WifiConfigField::Ssid => {
+                self.status =
+                    "Enter the password, or leave it blank for an open network.".to_string();
+                WifiConfigField::Password
+            }
+            WifiConfigField::Password => {
+                self.status = "Enter your Wi-Fi network name.".to_string();
+                WifiConfigField::Ssid
+            }
+        };
+    }
+
+    pub fn wifi_push(&mut self, ch: char) {
+        if self.wifi_busy() || ch.is_control() {
+            return;
+        }
+        match self.wifi.field {
+            WifiConfigField::Ssid if self.wifi.ssid.len() + ch.len_utf8() <= 32 => {
+                self.wifi.ssid.push(ch);
+            }
+            WifiConfigField::Password if self.wifi.password.len() + ch.len_utf8() <= 64 => {
+                self.wifi.password.push(ch);
+            }
+            _ => self.status = "Wi-Fi input exceeds the maximum length.".to_string(),
+        }
+    }
+
+    pub fn wifi_backspace(&mut self) {
+        if self.wifi_busy() {
+            return;
+        }
+        match self.wifi.field {
+            WifiConfigField::Networks => {}
+            WifiConfigField::Ssid => {
+                self.wifi.ssid.pop();
+            }
+            WifiConfigField::Password => {
+                self.wifi.password.pop();
+            }
+        }
+    }
+
+    pub fn set_serial_wifi_input(&mut self, input: &str) {
+        if self.wifi_busy() {
+            return;
+        }
+        let limit = match self.wifi.field {
+            WifiConfigField::Networks => return,
+            WifiConfigField::Ssid => 32,
+            WifiConfigField::Password => 64,
+        };
+        if input.len() > limit || input.chars().any(char::is_control) {
+            self.status = format!("The field accepts up to {limit} bytes of text.");
+            return;
+        }
+        match self.wifi.field {
+            WifiConfigField::Networks => return,
+            WifiConfigField::Ssid => {
+                self.wifi.ssid.clear();
+                self.wifi.ssid.push_str(input);
+            }
+            WifiConfigField::Password => {
+                self.wifi.password.zeroize();
+                self.wifi.password.push_str(input);
+            }
+        }
+        self.submit_wifi_config();
+    }
+
+    pub fn submit_wifi_config(&mut self) {
+        if self.wifi_busy() {
+            return;
+        }
+        match self.wifi.field {
+            WifiConfigField::Networks => self.select_wifi_network(self.wifi.network_index),
+            WifiConfigField::Ssid => self.next_wifi_field(),
+            WifiConfigField::Password
+                if self.wifi.password_required && self.wifi.password.is_empty() =>
+            {
+                self.status = "Enter the password for the selected network.".to_string();
+            }
+            WifiConfigField::Password => self.start_wifi_connection(),
+        }
+    }
+
+    fn start_wifi_connection(&mut self) {
+        let ssid = self.wifi.ssid.clone();
+        let password = std::mem::take(&mut self.wifi.password);
+        let run_mode = self.run_mode;
+        let station = self.wifi.station.take();
+        let retry_catalog = self.catalog_unavailable;
+        let manifest_source = self.manifest_source.clone();
+        let proxy = self.proxy_url.clone();
+        let (sender, receiver) = mpsc::channel();
+        let worker = std::thread::Builder::new().name("tobi-wifi".to_string());
+        let started = worker.spawn(move || {
+            let address = match run_mode {
+                RunMode::Mock => Ok("192.0.2.2".to_string()),
+                RunMode::Live => {
+                    let secret = (!password.is_empty()).then_some(password.as_str());
+                    wifi::connect(station, &ssid, secret)
+                }
+            };
+            drop(password);
+            let connection = address.map(|address| {
+                if run_mode == RunMode::Live {
+                    let _ = sender.send(WifiConnectEvent::SyncingClock);
+                    // The initramfs helper tries network time with bounded waits.
+                    let _ = Command::new(SYNC_CLOCK_HELPER)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+                let catalog = retry_catalog.then(|| {
+                    let _ = sender.send(WifiConnectEvent::LoadingCatalog);
+                    manifest::load_catalog_with_timeout(
+                        &manifest_source,
+                        proxy.as_deref(),
+                        Some(Duration::from_secs(25)),
+                    )
+                });
+                WifiConnection { address, catalog }
+            });
+            let _ = sender.send(WifiConnectEvent::Finished(connection));
+        });
+        match started {
+            Ok(_) => {
+                self.wifi.work = Some(WifiWork::Connect(receiver));
+                self.status = "Connecting to Wi-Fi and requesting an IP address…".to_string();
+            }
+            Err(_) => self.status = "Could not start Wi-Fi setup. Try again.".to_string(),
+        }
+    }
+
+    pub fn poll_wifi(&mut self) {
+        match self.wifi.work.as_ref() {
+            Some(WifiWork::Scan(receiver)) => {
+                let Some(result) = poll_wifi_work(receiver) else {
+                    return;
+                };
+                self.wifi.work = None;
+                match result {
+                    Ok((networks, station)) => {
+                        self.wifi.station = station;
+                        self.wifi.networks = networks;
+                        self.wifi.network_index = 0;
+                        self.status = wifi_scan_status(!self.wifi.networks.is_empty()).to_string();
+                    }
+                    Err(error) => {
+                        self.status = format!(
+                            "Wi-Fi scan failed. {error} Try again or enter an SSID manually."
+                        );
+                    }
+                }
+            }
+            Some(WifiWork::Connect(receiver)) => match receiver.try_recv() {
+                Ok(WifiConnectEvent::SyncingClock) => {
+                    self.status = "Wi-Fi connected. Synchronizing UTC time…".to_string();
+                }
+                Ok(WifiConnectEvent::LoadingCatalog) => {
+                    self.status = "Wi-Fi connected. Loading the online catalog…".to_string();
+                }
+                Ok(WifiConnectEvent::Finished(result)) => {
+                    self.wifi.work = None;
+                    self.finish_wifi_connection(result);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.wifi.work = None;
+                    self.finish_wifi_connection(Err(anyhow::anyhow!("Wi-Fi setup stopped.")));
+                }
+                Err(TryRecvError::Empty) => {}
+            },
+            None => {}
+        }
+    }
+
+    fn finish_wifi_connection(&mut self, result: anyhow::Result<WifiConnection>) {
+        match result {
+            Ok(connection) => {
+                self.refresh_system_status_now();
+                if let Some(Ok(catalog)) = connection.catalog {
+                    self.replace_catalog(catalog);
+                }
+                self.continue_to_image_list();
+                let notice = format!("Wi-Fi connected. IPv4 {}.", connection.address);
+                if self.screen != Screen::UpdatePrompt {
+                    self.status = if self.catalog_unavailable {
+                        format!(
+                            "{notice} Online catalog unavailable. Press T to set UTC time and retry."
+                        )
+                    } else {
+                        notice.clone()
+                    };
+                }
+                self.wifi.notice = Some(notice);
+            }
+            Err(error) => self.status = format!("Wi-Fi connection failed. {error}"),
+        }
+    }
+
+    pub fn can_configure_catalog_time(&self) -> bool {
+        self.catalog_unavailable && self.can_configure_proxy()
+    }
+
+    pub fn start_catalog_time_config(&mut self) {
+        if !self.can_configure_catalog_time() {
+            return;
+        }
+        self.start_proxy_config();
+        self.catalog_time_only = true;
+        self.status = "Enter UTC time to retry the online catalog.".to_string();
+    }
+
+    pub fn catalog_time_only(&self) -> bool {
+        self.catalog_time_only
+    }
+
+    pub fn catalog_retry_in_progress(&self) -> bool {
+        self.catalog_retry.is_some()
+    }
+
     pub fn start_proxy_config(&mut self) {
+        self.catalog_time_only = false;
+        self.catalog_retry = None;
         self.warning = None;
         self.proxy_config_field = ProxyConfigField::Time;
         self.proxy_mode = ProxyMode::Ti;
@@ -692,12 +1382,14 @@ impl App {
     }
 
     pub fn cancel_proxy_config(&mut self) {
+        self.catalog_time_only = false;
+        self.catalog_retry = None;
         self.warning = None;
         self.continue_to_image_list();
     }
 
     pub fn proxy_push(&mut self, ch: char) {
-        if !ch.is_control() {
+        if !ch.is_control() && !self.catalog_retry_in_progress() {
             match self.proxy_config_field {
                 ProxyConfigField::Time => self.proxy_time_input.push(ch),
                 ProxyConfigField::ProxyChoice => match ch {
@@ -711,6 +1403,9 @@ impl App {
     }
 
     pub fn proxy_backspace(&mut self) {
+        if self.catalog_retry_in_progress() {
+            return;
+        }
         match self.proxy_config_field {
             ProxyConfigField::Time => {
                 self.proxy_time_input.pop();
@@ -768,6 +1463,9 @@ impl App {
     }
 
     pub fn next_proxy_field(&mut self) {
+        if self.catalog_time_only {
+            return;
+        }
         match self.proxy_config_field {
             ProxyConfigField::Time => {
                 self.proxy_config_field = ProxyConfigField::ProxyChoice;
@@ -796,6 +1494,10 @@ impl App {
     }
 
     pub fn submit_proxy_config(&mut self) {
+        if self.catalog_time_only {
+            self.retry_catalog_with_manual_time();
+            return;
+        }
         if self.proxy_config_field == ProxyConfigField::Time {
             match validate_utc_datetime_input(&self.proxy_time_input) {
                 Ok(()) => self.next_proxy_field(),
@@ -817,16 +1519,65 @@ impl App {
         self.apply_proxy_config();
     }
 
-    pub fn apply_proxy_config(&mut self) {
-        if let Err(error) = set_system_time_for_proxy(self.run_mode, &self.proxy_time_input) {
+    fn apply_catalog_time(&mut self) -> bool {
+        if let Err(error) = set_catalog_utc_time(self.run_mode, &self.proxy_time_input) {
             self.warning = Some(format!(
                 "Could not set system time before retrying the online catalog.\n\n{error:#}"
             ));
             self.proxy_config_field = ProxyConfigField::Time;
-            return;
+            return false;
         }
         self.refresh_system_status_now();
+        true
+    }
 
+    fn retry_catalog_with_manual_time(&mut self) {
+        if self.catalog_retry_in_progress() || !self.apply_catalog_time() {
+            return;
+        }
+        self.startup_catalog = None;
+        match self.fetch_catalog_in_background() {
+            Ok(receiver) => {
+                self.catalog_retry = Some(receiver);
+                self.warning = None;
+                self.status = "Loading the online catalog…".to_string();
+            }
+            Err(_) => {
+                self.warning = Some(
+                    "Could not start the catalog request. Try again or press Esc for local images."
+                        .to_string(),
+                );
+            }
+        }
+    }
+
+    fn poll_time_catalog_retry(&mut self) {
+        let Some(receiver) = &self.catalog_retry else {
+            return;
+        };
+        let result = receiver.try_recv();
+        if matches!(result, Err(TryRecvError::Empty)) {
+            return;
+        }
+        self.catalog_retry = None;
+        match result {
+            Ok(Ok(catalog)) => {
+                self.catalog_time_only = false;
+                self.warning = None;
+                self.replace_catalog(catalog);
+                self.continue_to_image_list();
+            }
+            _ => {
+                self.status = "Online catalog unavailable.".to_string();
+                self.warning = Some("Check your network connection. Press Esc for the OS list. Configure a proxy there if your network requires one.".to_string());
+            }
+        }
+    }
+
+    pub fn apply_proxy_config(&mut self) {
+        if !self.apply_catalog_time() {
+            return;
+        }
         let proxy = match self.proxy_mode {
             ProxyMode::Ti => Some(TI_PROXY_URL.to_string()),
             ProxyMode::Manual => {
@@ -843,8 +1594,12 @@ impl App {
                 self.continue_to_image_list();
             }
             Err(error) => {
+                let attempted_proxy = proxy
+                    .as_deref()
+                    .map(proxy_url_for_display)
+                    .unwrap_or_else(|| "no explicit proxy".to_string());
                 self.warning = Some(format!(
-                    "Could not load the online catalog with this proxy. You can adjust the proxy and try again, or press Esc to continue with custom local images.\n\n{error:#}"
+                    "Could not load the online catalog via {attempted_proxy}. You can adjust the proxy and try again, or press Esc to continue with custom local images.\n\n{error:#}"
                 ));
             }
         }
@@ -959,21 +1714,55 @@ impl App {
         }
     }
 
-    pub fn refresh_system_status_if_due(&mut self) {
+    fn observe_network_ready(&mut self, ready: [Option<SystemTime>; 2]) {
+        let new_uplink = ready
+            .iter()
+            .zip(self.network_ready)
+            .any(|(new, old)| new.is_some() && *new != old);
+        self.network_ready = ready;
+        if new_uplink
+            && self.catalog_unavailable
+            && self.catalog_retry.is_none()
+            && manifest::is_remote_source(&self.manifest_source)
+        {
+            self.startup_catalog = Some(StartupCatalog::WaitingForNetwork);
+        }
+    }
+
+    /// Returns true when the console's displayed network information changes.
+    pub fn refresh_system_status_if_due(&mut self) -> bool {
         if self.system_status_override.is_some() {
             self.refresh_system_status_now();
-            return;
+            return false;
         }
 
         let now = Instant::now();
-        let should_refresh = self
+        if self
             .system_status_refreshed_at
-            .map(|last| now.duration_since(last) >= Duration::from_secs(1))
-            .unwrap_or(true);
-        if should_refresh {
-            self.system_status = read_system_status();
-            self.system_status_refreshed_at = Some(now);
+            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(1))
+        {
+            return false;
         }
+
+        let setup_ap = crate::portal::SetupAp::read(self.run_mode);
+        let mut changed =
+            self.setup_ap.as_ref().map(|ap| ap.address) != setup_ap.as_ref().map(|ap| ap.address);
+        self.setup_ap = setup_ap;
+        if self.run_mode == RunMode::Live {
+            let station = crate::portal::station_address();
+            changed |= station != self.station_address;
+            self.station_address = station;
+            self.observe_network_ready([WIRED_NETWORK_READY, PORTAL_NETWORK_READY].map(|path| {
+                std::fs::metadata(path).and_then(|file| file.modified()).ok()
+            }));
+        }
+
+        let status = read_system_status();
+        changed |=
+            self.system_status.ethernet != status.ethernet || self.system_status.ip != status.ip;
+        self.system_status = status;
+        self.system_status_refreshed_at = Some(now);
+        changed
     }
 
     fn refresh_system_status_now(&mut self) {
@@ -1052,6 +1841,11 @@ impl App {
     }
 
     fn replace_catalog(&mut self, mut catalog: Catalog) {
+        self.startup_catalog = None;
+        if self.catalog_unavailable {
+            self.catalog_unavailable = false;
+            self.update_checked = false;
+        }
         if self.board.id.is_none() {
             self.board = board::detect_board(self.run_mode, &catalog);
         }
@@ -1068,6 +1862,22 @@ impl App {
         self.active_image = None;
         self.active_image_is_custom = false;
         self.active_image_is_update = false;
+    }
+}
+
+fn poll_wifi_work<T>(receiver: &Receiver<anyhow::Result<T>>) -> Option<anyhow::Result<T>> {
+    match receiver.try_recv() {
+        Ok(result) => Some(result),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(Err(anyhow::anyhow!("Wi-Fi setup stopped."))),
+    }
+}
+
+fn wifi_scan_status(found_networks: bool) -> &'static str {
+    if found_networks {
+        "Choose a Wi-Fi network."
+    } else {
+        "No Wi-Fi networks found. Try again or enter an SSID manually."
     }
 }
 
@@ -1200,7 +2010,7 @@ fn previous_index(current: usize, len: usize) -> usize {
     }
 }
 
-fn filter_catalog_for_board(catalog: &mut Catalog, board: &DetectedBoard) {
+pub(crate) fn filter_catalog_for_board(catalog: &mut Catalog, board: &DetectedBoard) {
     let mut device_ids = BTreeSet::new();
     if let Some(id) = board.id.as_ref().filter(|id| !id.trim().is_empty()) {
         device_ids.insert(id.clone());
@@ -1230,7 +2040,7 @@ fn filter_catalog_for_board(catalog: &mut Catalog, board: &DetectedBoard) {
     });
 }
 
-fn sort_images_for_display(images: &mut [ImageEntry]) {
+pub(crate) fn sort_images_for_display(images: &mut [ImageEntry]) {
     images.sort_by(|a, b| {
         category_rank(a.category_label())
             .cmp(&category_rank(b.category_label()))
@@ -1253,15 +2063,69 @@ fn category_rank(category: &str) -> u8 {
     }
 }
 
-fn read_system_status() -> SystemStatus {
-    let ip = read_primary_ipv4().unwrap_or_else(|| "no IPv4".to_string());
-    let ethernet = read_ethernet_status(&ip);
+pub(crate) fn read_system_status() -> SystemStatus {
+    let network = crate::network::read();
+    let address = network
+        .as_ref()
+        .and_then(crate::network::NetworkSnapshot::address);
+    let ip = address
+        .as_ref()
+        .map(|(iface, ip)| format!("{iface} {ip}"))
+        .or_else(read_primary_ipv4)
+        .unwrap_or_else(|| "no IPv4".to_string());
+    let (ethernet, ethernet_link, ethernet_ip) = if let Some(network) = network {
+        (network.summary(), network.link(), address.map(|(_, ip)| ip))
+    } else {
+        let ethernet = read_macos_ethernet_status().unwrap_or_else(|| {
+            if ip == "no IPv4" {
+                "status unavailable".to_string()
+            } else {
+                format!("network online ({ip})")
+            }
+        });
+        let link = if ethernet.starts_with("connected") {
+            crate::network::LinkState::Up
+        } else if ethernet.starts_with("not connected") {
+            crate::network::LinkState::Down
+        } else {
+            crate::network::LinkState::Unknown
+        };
+        let ethernet_ip = ethernet
+            .split_whitespace()
+            .find_map(|word| {
+                word.trim_matches(['(', ')', ','])
+                    .parse::<std::net::Ipv4Addr>()
+                    .ok()
+            })
+            .map(|ip| ip.to_string());
+        (ethernet, link, ethernet_ip)
+    };
     SystemStatus {
         time: command_output("date", &["-u", "+%Y-%m-%d %H:%M:%S UTC"])
             .unwrap_or_else(|| "time unavailable".to_string()),
         ip,
         ethernet,
+        ethernet_link,
+        ethernet_ip,
     }
+}
+
+fn proxy_url_for_display(proxy: &str) -> String {
+    let normalized = if proxy.contains("://") {
+        proxy.trim().to_string()
+    } else {
+        format!("http://{}", proxy.trim())
+    };
+    let Ok(mut url) = reqwest::Url::parse(&normalized) else {
+        return "invalid URL".to_string();
+    };
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.set_query(None);
+    url.set_fragment(None);
+    // Proxy endpoints only need their scheme and authority in the status display.
+    url.set_path("");
+    url.to_string().trim_end_matches('/').to_string()
 }
 
 fn proxy_test_system_status() -> SystemStatus {
@@ -1269,6 +2133,8 @@ fn proxy_test_system_status() -> SystemStatus {
     SystemStatus {
         time: format!("{} UTC", current_utc_datetime_input()),
         ethernet: format!("connected (eth0 {ip}, DHCP test)"),
+        ethernet_link: crate::network::LinkState::Up,
+        ethernet_ip: Some(ip.clone()),
         ip,
     }
 }
@@ -1278,7 +2144,7 @@ fn current_utc_datetime_input() -> String {
         .unwrap_or_else(|| "2026-01-01 00:00:00".to_string())
 }
 
-fn set_system_time_for_proxy(run_mode: RunMode, input: &str) -> anyhow::Result<()> {
+fn set_catalog_utc_time(run_mode: RunMode, input: &str) -> anyhow::Result<()> {
     validate_utc_datetime_input(input)?;
     if run_mode == RunMode::Mock {
         return Ok(());
@@ -1415,24 +2281,6 @@ fn read_primary_ipv4_from_ip() -> Option<String> {
     })
 }
 
-#[cfg(target_os = "linux")]
-fn read_ipv4_for_iface(iface: &str) -> Option<String> {
-    let output = Command::new("ip")
-        .args(["-4", "-o", "addr", "show", "dev", iface, "scope", "global"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.lines().find_map(|line| {
-        let fields = line.split_whitespace().collect::<Vec<_>>();
-        let addr = fields.get(3)?.split('/').next()?;
-        Some(addr.to_string())
-    })
-}
-
 fn read_primary_ipv4_from_ifconfig() -> Option<String> {
     let output = Command::new("ifconfig").output().ok()?;
     if !output.status.success() {
@@ -1466,69 +2314,6 @@ fn read_primary_ipv4_from_ifconfig() -> Option<String> {
     }
 
     None
-}
-
-fn read_ethernet_status(primary_ip: &str) -> String {
-    read_linux_ethernet_status()
-        .or_else(read_macos_ethernet_status)
-        .unwrap_or_else(|| {
-            if primary_ip == "no IPv4" {
-                "not connected".to_string()
-            } else {
-                format!("network online ({primary_ip})")
-            }
-        })
-}
-
-#[cfg(target_os = "linux")]
-fn read_linux_ethernet_status() -> Option<String> {
-    let entries = fs::read_dir("/sys/class/net").ok()?;
-    let mut ethernet_seen = false;
-
-    for entry in entries.filter_map(Result::ok) {
-        let iface = entry.file_name().to_string_lossy().into_owned();
-        if !is_likely_ethernet_iface(&iface) {
-            continue;
-        }
-
-        let path = entry.path();
-        let interface_type = fs::read_to_string(path.join("type")).ok();
-        if interface_type.as_deref().map(str::trim) != Some("1") {
-            continue;
-        }
-        ethernet_seen = true;
-
-        let carrier = fs::read_to_string(path.join("carrier")).ok();
-        let operstate = fs::read_to_string(path.join("operstate")).ok();
-        let link_up = carrier.as_deref().map(str::trim) == Some("1")
-            || operstate.as_deref().map(str::trim) == Some("up");
-        if !link_up {
-            continue;
-        }
-
-        if let Some(addr) = read_ipv4_for_iface(&iface) {
-            return Some(format!("connected ({iface} {addr})"));
-        }
-        return Some(format!("connected ({iface}, waiting for DHCP)"));
-    }
-
-    ethernet_seen.then(|| "not connected".to_string())
-}
-
-#[cfg(not(target_os = "linux"))]
-fn read_linux_ethernet_status() -> Option<String> {
-    None
-}
-
-#[cfg(target_os = "linux")]
-fn is_likely_ethernet_iface(iface: &str) -> bool {
-    iface != "lo"
-        && !iface.starts_with("wl")
-        && !iface.starts_with("docker")
-        && !iface.starts_with("veth")
-        && !iface.starts_with("br-")
-        && !iface.starts_with("tun")
-        && !iface.starts_with("tap")
 }
 
 #[cfg(target_os = "macos")]
@@ -1601,6 +2386,40 @@ mod tests {
     use crate::manifest::{Catalog, DeviceEntry, ImageEntry, ImageFormat};
 
     #[test]
+    fn network_log_overlay_keeps_install_events_and_result_screen_alive() {
+        let mut app = App::new(
+            catalog(),
+            board(),
+            targets(),
+            RunMode::Mock,
+            false,
+            "../catalog.json".into(),
+            None,
+            None,
+        );
+        app.screen = Screen::Installing;
+        app.network_log = Some(NetworkLogView {
+            text: "header\nline two\nline three".into(),
+            row: 0,
+            column: 0,
+        });
+        app.scroll_network_log(100, 100);
+        assert_eq!(app.network_log().unwrap().row, 2);
+        assert_eq!(app.network_log().unwrap().column, 9);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.install_rx = Some(rx);
+        tx.send(InstallEvent::Complete("Install succeeded".into()))
+            .unwrap();
+        app.poll_install_events();
+        assert_eq!(app.screen(), Screen::Complete);
+        assert!(app.network_log().is_some());
+        app.close_network_log();
+        assert_eq!(app.screen(), Screen::Complete);
+        assert!(app.network_log().is_none());
+        assert!(app.success_completed_at.unwrap().elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
     fn starts_on_welcome() {
         let app = App::new(
             catalog(),
@@ -1629,6 +2448,171 @@ mod tests {
         );
         app.activate_selected();
         assert_eq!(app.screen(), Screen::ImageSelect);
+    }
+
+    #[test]
+    fn ethernet_lease_after_offline_boot_rearms_the_catalog_once_per_connection() {
+        let mut app = App::new(
+            manifest::fallback_catalog(),
+            board(),
+            targets(),
+            RunMode::Mock,
+            false,
+            "https://example.invalid/catalog.json".into(),
+            None,
+            None,
+        );
+        app.catalog_unavailable = true;
+        let lease = Some(SystemTime::UNIX_EPOCH);
+        app.observe_network_ready([lease, None]);
+        assert_eq!(app.catalog_status(), "waiting for network");
+        // Model a failed fetch. Polling the same lease must not retry continuously.
+        app.startup_catalog = None;
+        app.observe_network_ready([lease, None]);
+        assert_eq!(app.catalog_status(), "unavailable (local images only)");
+        app.observe_network_ready([None, None]);
+        assert!(app.startup_catalog.is_none());
+        app.observe_network_ready([lease, None]);
+        assert_eq!(app.catalog_status(), "waiting for network");
+        app.replace_catalog(catalog());
+        app.observe_network_ready([lease, lease]);
+        assert_eq!(app.catalog_status(), "loaded online");
+    }
+
+    #[test]
+    fn late_startup_catalog_preserves_local_selection_and_leaves_update_on_welcome() {
+        let mut app = App::new(
+            manifest::fallback_catalog(),
+            board(),
+            targets(),
+            RunMode::Mock,
+            false,
+            "https://example.invalid/catalog.json".to_string(),
+            None,
+            None,
+        );
+        app.defer_startup_catalog();
+        assert_eq!(app.catalog_status(), "waiting for network");
+        app.activate_selected();
+        assert_eq!(app.screen(), Screen::ImageSelect);
+        assert!(is_custom_placeholder(app.selected_catalog_image().unwrap()));
+        app.start_proxy_config();
+        app.set_proxy_time_input("2026-12-02 16:00:00");
+        let (sender, receiver) = mpsc::channel();
+        app.startup_catalog = Some(StartupCatalog::Loading(receiver));
+        sender.send(Ok(update_catalog())).unwrap();
+        app.poll_startup_catalog();
+        assert_eq!(app.screen(), Screen::ProxyConfig);
+        assert_eq!(app.proxy_time_input(), "2026-12-02 16:00:00");
+        assert_eq!(app.catalog.images.len(), 1);
+
+        app.cancel_proxy_config();
+        app.poll_startup_catalog();
+        assert_eq!(app.screen(), Screen::ImageSelect);
+        assert_eq!(app.catalog_status(), "loaded online");
+        assert!(app.catalog.images.len() > 1);
+        assert!(is_custom_placeholder(app.selected_catalog_image().unwrap()));
+        assert!(app.update_image().is_none());
+        app.back();
+        app.activate_selected();
+        assert_eq!(app.screen(), Screen::UpdatePrompt);
+        assert!(app.install_rx.is_none());
+    }
+
+    #[test]
+    fn wifi_catalog_failure_keeps_connection_and_opens_the_os_list() {
+        let mut app = App::new(
+            manifest::fallback_catalog(),
+            board(),
+            targets(),
+            RunMode::Mock,
+            false,
+            "https://example.invalid/catalog.json".to_string(),
+            None,
+            None,
+        );
+        app.defer_startup_catalog();
+        app.screen = Screen::WifiConfig;
+        let (sender, receiver) = mpsc::channel();
+        app.wifi.work = Some(WifiWork::Connect(receiver));
+        sender.send(WifiConnectEvent::SyncingClock).unwrap();
+        sender.send(WifiConnectEvent::LoadingCatalog).unwrap();
+        sender
+            .send(WifiConnectEvent::Finished(Ok(WifiConnection {
+                address: "192.0.2.2".to_string(),
+                catalog: Some(Err(anyhow::anyhow!("unavailable"))),
+            })))
+            .unwrap();
+
+        app.poll_wifi();
+        assert!(app.status().contains("Synchronizing UTC"));
+        app.poll_wifi();
+        assert!(app.status().contains("Loading the online catalog"));
+        app.poll_wifi();
+        assert_eq!(app.screen(), Screen::ImageSelect);
+        assert_eq!(app.wifi_notice(), Some("Wi-Fi connected. IPv4 192.0.2.2."));
+        assert!(app.status().contains("Press T to set UTC time and retry"));
+        assert!(app.can_configure_catalog_time());
+        assert!(is_custom_placeholder(app.selected_catalog_image().unwrap()));
+    }
+
+    #[test]
+    fn setting_utc_time_can_retry_the_catalog_with_the_existing_proxy() {
+        let source = tempfile::NamedTempFile::new().unwrap();
+        serde_json::to_writer(source.as_file(), &update_catalog()).unwrap();
+        let proxy = "http://proxy.example.invalid:8080";
+        let mut app = App::new(
+            manifest::fallback_catalog(),
+            board(),
+            targets(),
+            RunMode::Mock,
+            false,
+            source.path().to_string_lossy().into_owned(),
+            Some(proxy.to_string()),
+            None,
+        );
+        app.catalog_unavailable = true;
+        app.start_catalog_time_config();
+        assert!(app.catalog_time_only());
+        app.next_proxy_field();
+        assert_eq!(app.proxy_config_field(), ProxyConfigField::Time);
+        app.set_proxy_time_input("2026-12-02 17:00:00");
+        app.submit_proxy_config();
+        assert!(app.catalog_retry_in_progress());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while app.catalog_retry_in_progress() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            app.poll_startup_catalog();
+        }
+        assert_eq!(app.screen(), Screen::UpdatePrompt);
+        assert_eq!(app.configured_proxy_url(), Some(proxy));
+        assert_eq!(app.catalog_status(), "loaded from local file");
+    }
+
+    #[test]
+    fn wifi_catalog_supersedes_an_outstanding_wired_request() {
+        let mut app = App::new(
+            manifest::fallback_catalog(),
+            board(),
+            targets(),
+            RunMode::Mock,
+            false,
+            "https://example.invalid/catalog.json".to_string(),
+            None,
+            None,
+        );
+        app.defer_startup_catalog();
+        let (sender, receiver) = mpsc::channel();
+        app.startup_catalog = Some(StartupCatalog::Loading(receiver));
+        app.finish_wifi_connection(Ok(WifiConnection {
+            address: "192.0.2.2".to_string(),
+            catalog: Some(Ok(catalog())),
+        }));
+        assert!(sender.send(Ok(update_catalog())).is_err());
+        app.poll_startup_catalog();
+        assert_eq!(app.screen(), Screen::ImageSelect);
+        assert_eq!(app.catalog_status(), "loaded online");
+        assert!(app.update_image().is_none());
     }
 
     #[test]
@@ -1735,6 +2719,11 @@ mod tests {
 
         assert_eq!(app.screen(), Screen::UpdatePrompt);
         assert_eq!(app.configured_proxy_url(), Some(TI_PROXY_URL));
+        assert_eq!(app.catalog_status(), "loaded from local file");
+        assert!(
+            app.proxy_status()
+                .starts_with("TI (http://webproxy.ext.ti.com")
+        );
         assert!(app.warning().is_none());
     }
 
@@ -2185,6 +3174,24 @@ mod tests {
         assert!(validate_utc_datetime_input("2026-02-29 00:00:00").is_err());
         assert!(validate_utc_datetime_input("2026-05-08T12:00:00").is_err());
         assert!(validate_utc_datetime_input("2019-05-08 12:00:00").is_err());
+    }
+
+    #[test]
+    fn proxy_status_redacts_credentials_and_url_secrets() {
+        let app = App::new(
+            catalog(),
+            board(),
+            targets(),
+            RunMode::Mock,
+            false,
+            "../catalog.json".to_string(),
+            Some(
+                "http://user:secret@proxy.example.com:8080/private?token=hidden#secret".to_string(),
+            ),
+            None,
+        );
+        assert_eq!(app.proxy_status(), "manual (http://proxy.example.com:8080)");
+        assert_eq!(proxy_url_for_display("http://["), "invalid URL");
     }
 
     fn update_app() -> App {

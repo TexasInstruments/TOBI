@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -62,12 +62,26 @@ pub enum InstallEvent {
     Failed(String),
 }
 
+/// The web review retains the selected media so pathname reuse, including on a
+/// download retry, cannot redirect a confirmed write to a different disk.
+pub(crate) struct ReviewedMedia {
+    pub target: File,
+    pub source: Option<File>,
+}
+
 pub fn start_install(request: InstallRequest) -> Receiver<InstallEvent> {
+    start_install_with_media(request, None)
+}
+
+pub(crate) fn start_install_with_media(
+    request: InstallRequest,
+    media: Option<ReviewedMedia>,
+) -> Receiver<InstallEvent> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let result = match request.run_mode {
             RunMode::Mock => run_mock_install(&request, &tx),
-            RunMode::Live => run_live_install(&request, &tx),
+            RunMode::Live => run_live_install(&request, &tx, media),
         };
 
         if let Err(error) = result {
@@ -113,7 +127,11 @@ fn run_mock_install(request: &InstallRequest, tx: &Sender<InstallEvent>) -> anyh
     Ok(())
 }
 
-fn run_live_install(request: &InstallRequest, tx: &Sender<InstallEvent>) -> anyhow::Result<()> {
+fn run_live_install(
+    request: &InstallRequest,
+    tx: &Sender<InstallEvent>,
+    mut media: Option<ReviewedMedia>,
+) -> anyhow::Result<()> {
     if !request.allow_write {
         bail!("live mode refuses to write without --allow-write");
     }
@@ -148,8 +166,9 @@ fn run_live_install(request: &InstallRequest, tx: &Sender<InstallEvent>) -> anyh
             })?;
         }
 
-        match write_image_once(request, tx, attempt, attempts) {
+        match write_image_once(request, tx, attempt, attempts, media.as_ref()) {
             Ok(written) => {
+                drop(media.take()); // Release exclusive disk access for eMMC boot setup.
                 let boot_patch = patch_boot_media_after_install(request, tx)?;
                 complete_successful_live_install(written, request, tx, boot_patch.as_ref())?;
                 return Ok(());
@@ -174,6 +193,7 @@ fn write_image_once(
     tx: &Sender<InstallEvent>,
     attempt: u8,
     attempts: u8,
+    media: Option<&ReviewedMedia>,
 ) -> anyhow::Result<u64> {
     tx.send(InstallEvent::Phase(if attempts > 1 {
         format!("Opening source image (attempt {attempt}/{attempts})")
@@ -181,11 +201,16 @@ fn write_image_once(
         "Opening source image".to_string()
     }))?;
     log_memory_snapshot("install attempt: opening source");
-    let source = open_image_source(&request.image, request.proxy_url.as_deref())?;
+    let source: Box<dyn Read + Send> = match media.and_then(|m| m.source.as_ref()) {
+        Some(file) => Box::new(rewind_handle(file)?),
+        None => open_image_source(&request.image, request.proxy_url.as_deref())?,
+    };
     let hashing_source = HashingReader::new(source);
     let mut decoded = decoder_for_format(request.image.format, hashing_source)?;
 
-    let target = if request.update_boot_media {
+    let target = if let Some(media) = media {
+        rewind_handle(&media.target)?
+    } else if request.update_boot_media {
         // Open without truncation, then verify this retained descriptor before
         // writing. A replaced device node must never turn an update into a file write.
         OpenOptions::new()
@@ -268,6 +293,7 @@ fn write_image_once(
             last_memory_log = written;
         }
     }
+    tx.send(InstallEvent::Phase("Syncing target".to_string()))?;
     writer.flush().context("failed to flush target writes")?;
     writer
         .get_ref()
@@ -281,6 +307,18 @@ fn write_image_once(
     drop(writer);
     log_memory_snapshot("install attempt: write complete");
 
+    let verification_phase = if request.image.extract_sha256.is_some()
+        || (!request.image.format.is_compressed() && request.image.image_download_sha256.is_some())
+    {
+        Some("Verifying image checksums")
+    } else if !request.image.format.is_compressed() && request.image.image_download_size.is_some() {
+        Some("Checking image size")
+    } else {
+        None
+    };
+    if let Some(phase) = verification_phase {
+        tx.send(InstallEvent::Phase(phase.to_string()))?;
+    }
     let downloaded = decoded.get_ref().bytes_read();
     if !request.image.format.is_compressed() {
         let downloaded_hash = decoded.get_ref().sha256_hex();
@@ -476,6 +514,10 @@ fn complete_successful_live_install(
 }
 
 pub fn reboot_now() -> anyhow::Result<()> {
+    let _install_lock = lock_install(Path::new("/run/tobi-install.lock"))?;
+    if let Err(error) = crate::status_display::prepare_reboot() {
+        eprintln!("Could not clear OLED before reboot: {error:#}");
+    }
     force_reboot().context("failed to reboot after successful install")
 }
 
@@ -552,6 +594,12 @@ fn decoder_for_format(
     } else {
         Ok(Box::new(DecoderWithHash::new(reader)))
     }
+}
+
+fn rewind_handle(file: &File) -> io::Result<File> {
+    let mut handle = file.try_clone()?;
+    handle.seek(SeekFrom::Start(0))?;
+    Ok(handle)
 }
 
 fn open_target(path: &Path) -> anyhow::Result<File> {
@@ -953,7 +1001,7 @@ mod tests {
         request.allow_write = false;
         request.target.path = target.clone();
         let (tx, _rx) = mpsc::channel();
-        let error = run_live_install(&request, &tx).unwrap_err();
+        let error = run_live_install(&request, &tx, None).unwrap_err();
         assert!(error.to_string().contains("without --allow-write"));
         assert_eq!(fs::read(target).unwrap(), b"unchanged");
     }
@@ -1024,9 +1072,22 @@ mod tests {
             reboot_after_install: false,
         };
 
-        let (tx, _rx) = mpsc::channel();
-        run_live_install(&request, &tx).expect("live file write");
+        let (tx, rx) = mpsc::channel();
+        run_live_install(&request, &tx, None).expect("live file write");
         assert_eq!(fs::read(target_path).expect("read target"), b"hello-ti");
+        let events = rx.try_iter().collect::<Vec<_>>();
+        let syncing = events
+            .iter()
+            .position(
+                |event| matches!(event, InstallEvent::Phase(phase) if phase == "Syncing target"),
+            )
+            .unwrap();
+        let verifying = events.iter().position(|event| matches!(event, InstallEvent::Phase(phase) if phase == "Verifying image checksums")).unwrap();
+        let complete = events
+            .iter()
+            .position(|event| matches!(event, InstallEvent::Complete(_)))
+            .unwrap();
+        assert!(syncing < verifying && verifying < complete);
     }
 
     #[test]
@@ -1071,7 +1132,7 @@ mod tests {
             reboot_after_install: false,
         };
         let (tx, _rx) = mpsc::channel();
-        let error = run_live_install(&request, &tx).expect_err("should refuse");
+        let error = run_live_install(&request, &tx, None).expect_err("should refuse");
         assert!(error.to_string().contains("--allow-write"));
     }
 
