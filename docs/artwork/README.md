@@ -21,6 +21,8 @@ On this revision the schematic connects the green user LED LD9 to GPIO0_123. TIâ
 
 ## Regenerate the GIFs and posters
 
+To create a guide for another board, use the [EVM Graphics Skill](https://github.com/TexasInstruments-Sandbox/EVM-Graphics-Skill). It includes the editable TMDS62LEVM examples, renderer and frame-inspection tools.
+
 Run these commands from the repository root. The renderer checks the downloaded photoâ€™s SHA-256, samples each SVG at 25 frames per second and writes a single-play GIF and a full-color final-frame PNG to `docs/media/`.
 
 ```sh
