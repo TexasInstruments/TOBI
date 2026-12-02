@@ -12,4 +12,10 @@ do_deploy() {
     install -Dm0644 ${S}/uEnv.txt ${DEPLOYDIR}/tobi-uEnv.txt
 }
 
+do_deploy:append:am62lxx-evm() {
+    # TI U-Boot loads the initramfs before the FDT at 0x84f00000.
+    # Place the TOBI initramfs above the FDT and overlay buffers.
+    printf '\nrdaddr=0x88000000\n' >> "${DEPLOYDIR}/tobi-uEnv.txt"
+}
+
 addtask deploy after do_install before do_build
