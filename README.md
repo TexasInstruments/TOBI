@@ -22,9 +22,9 @@ The catalog also includes Armbian community downloads for supported boards that 
 
 ## Install From A Release Image
 
-Download the image for your board from [TOBI 2026.12.2](https://github.com/TexasInstruments/TOBI/releases/tag/v2026.12.2). The release includes eleven board images named `TOBI-2026.12.2-<BOARD>.img.xz` and a `SHA256SUMS` file. Match the board label to the table above and verify the compressed image before writing it.
+Download the image for your board from [TOBI 2026.12.3](https://github.com/TexasInstruments/TOBI/releases/tag/v2026.12.3). The release includes eleven board images named `TOBI-2026.12.3-<BOARD>.img.xz` and a `SHA256SUMS` file. Match the board label to the table above and verify the compressed image before writing it.
 
-This release adds the board-hosted web installer, wired network hotplug and AM62L Wi-Fi setup. The [TMDS62LEVM setup guide](https://texasinstruments.github.io/TOBI/boards/tmds62levm/#console-setup) shows the HDMI and serial workflows, powered USB-C insertion and status LEDs. Boards running an auto-update-capable TOBI version can select **Install** when the online catalog offers this release. Reboot manually after the update completes.
+The web installer now groups images by release category in the same order as the board console. During installation, it shows download and write speeds, byte counts, elapsed time, and estimated download time remaining when available. Reopening the page returns to the active job. The [TMDS62LEVM setup guide](https://texasinstruments.github.io/TOBI/boards/tmds62levm/#console-setup) shows the HDMI and serial workflows, powered USB-C insertion and status LEDs. Boards running an auto-update-capable TOBI version can select **Install** when the online catalog offers this release. Reboot manually after the update completes.
 
 Write the image to a microSD card with an image-writing tool, select the board's SD boot mode, and power on with a debug UART connected. TOBI runs from its initramfs in RAM. Select a catalog OS and a target, then confirm the installation. You can reuse the unmounted MicroSD that booted TOBI. The installer streams the OS to the card, replacing TOBI and the other contents on it.
 
