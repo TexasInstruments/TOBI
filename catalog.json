@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-02T19:34:07.968231Z",
+  "generated_at": "2026-12-02T19:53:33.980897Z",
   "devices": [
     {
       "id": "sk-am62p-lp",
@@ -1151,7 +1151,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62p/archive/Armbian_26.11.3_Sk-am62p_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62p/archive/Armbian_26.11.3_Sk-am62p_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "697d299b87e192474046a829bddff8b5965a3a087490ecfa80d77a56047358d0",
       "image_download_size": 411716732
@@ -1166,7 +1166,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62p/archive/Armbian_26.11.3_Sk-am62p_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62p/archive/Armbian_26.11.3_Sk-am62p_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "508d737c3290f01fb4714ffac4cf07b7d76d396f65e4d97b167db267cd223481",
       "image_download_size": 416725408
@@ -1181,7 +1181,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62p/archive/Armbian_26.11.3_Sk-am62p_resolute_vendor_6.18.13_gnome_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62p/archive/Armbian_26.11.3_Sk-am62p_resolute_vendor_6.18.13_gnome_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "bb9ef1642d5e2126cc685390fbfebd449db1d032695daccb6e60bab30147162c",
       "image_download_size": 1144607848
@@ -1196,7 +1196,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62p/archive/Armbian_26.11.3_Sk-am62p_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62p/archive/Armbian_26.11.3_Sk-am62p_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "d491cb320ff3f1006a22e729c141fbb75b23fea8c8385bb490016a07d003e1e6",
       "image_download_size": 1320851328
@@ -1256,7 +1256,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62-lp/archive/Armbian_26.11.3_Sk-am62-lp_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62-lp/archive/Armbian_26.11.3_Sk-am62-lp_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "4ac7023a2fdb249b09cfd66b9d96b94240141f5d95d62ba6aabad1e0a764c2df",
       "image_download_size": 402995372
@@ -1271,7 +1271,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62-lp/archive/Armbian_26.11.3_Sk-am62-lp_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62-lp/archive/Armbian_26.11.3_Sk-am62-lp_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "51a1e0eac03f9a066b53e85067de6cace5b5a99e703bc71506b9488405c67a7b",
       "image_download_size": 420136280
@@ -1286,7 +1286,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62-lp/archive/Armbian_26.11.3_Sk-am62-lp_resolute_vendor_6.18.13_gnome_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62-lp/archive/Armbian_26.11.3_Sk-am62-lp_resolute_vendor_6.18.13_gnome_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "184e9806d3835727c7c8617d04ab9bf9db00dcd699f46c8a7d5d52a9c145bba0",
       "image_download_size": 1137613360
@@ -1301,7 +1301,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62-lp/archive/Armbian_26.11.3_Sk-am62-lp_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62-lp/archive/Armbian_26.11.3_Sk-am62-lp_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "fa3a4f204cc42ae6bb732fa848b7bb060cdfc85c3aebfb1d94c3547553bc3f47",
       "image_download_size": 1324358068
@@ -1361,7 +1361,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62-sip/archive/Armbian_26.11.3_Sk-am62-sip_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62-sip/archive/Armbian_26.11.3_Sk-am62-sip_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "bef52f7e5a1c1927ac2d576bcdf6ff6dd42869b55f7eaa133e60195d3f57fb54",
       "image_download_size": 407045216
@@ -1376,7 +1376,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62-sip/archive/Armbian_26.11.3_Sk-am62-sip_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62-sip/archive/Armbian_26.11.3_Sk-am62-sip_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "1ced5169b981ac24127b93c4dd3104c0348a5da6996acc75b88c2554aa946707",
       "image_download_size": 415979024
@@ -1391,7 +1391,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62-sip/archive/Armbian_26.11.3_Sk-am62-sip_resolute_vendor_6.18.13_gnome_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62-sip/archive/Armbian_26.11.3_Sk-am62-sip_resolute_vendor_6.18.13_gnome_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "9bb1ba6146de1cfb791de0c2fba37af545588e5134c8c002bbaa3f3dbdf82b66",
       "image_download_size": 1142198884
@@ -1406,7 +1406,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62-sip/archive/Armbian_26.11.3_Sk-am62-sip_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62-sip/archive/Armbian_26.11.3_Sk-am62-sip_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "ac004ed2d8a4dfacdb4bd69a636cb24a634e7be7cf97f40d9649f00155e95d36",
       "image_download_size": 1313989636
@@ -1466,7 +1466,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62b/archive/Armbian_26.11.3_Sk-am62b_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62b/archive/Armbian_26.11.3_Sk-am62b_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "f26d772f90aa2101299e7b21a6b45d822297d53dbeaed2f7fb03f74f08425288",
       "image_download_size": 405708844
@@ -1481,7 +1481,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62b/archive/Armbian_26.11.3_Sk-am62b_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62b/archive/Armbian_26.11.3_Sk-am62b_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "a7a47657027cf701c007fc50f1cf5e99ee6e780ac92f8e6319ef57b8a193cace",
       "image_download_size": 413723772
@@ -1496,7 +1496,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62b/archive/Armbian_26.11.3_Sk-am62b_resolute_vendor_6.18.13_gnome_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62b/archive/Armbian_26.11.3_Sk-am62b_resolute_vendor_6.18.13_gnome_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "d50307dd6619b89e74d5c01d69d43f77b6078b7e964e11eeee0695ab5ee242aa",
       "image_download_size": 1144917732
@@ -1511,7 +1511,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am62b/archive/Armbian_26.11.3_Sk-am62b_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am62b/archive/Armbian_26.11.3_Sk-am62b_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "60b434dd913fcffbf45cc2281deefe06f84ada0389be3e32f7aefb2366fd9a50",
       "image_download_size": 1319343596
@@ -1571,7 +1571,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/beagleplay/archive/Armbian_26.11.3_Beagleplay_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/beagleplay/archive/Armbian_26.11.3_Beagleplay_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "3c050354b9730bc30dc4b054f37057a2fecea51cedd9c27dc8e28eb9639a32a9",
       "image_download_size": 564163792
@@ -1586,7 +1586,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/beagleplay/archive/Armbian_26.11.3_Beagleplay_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/beagleplay/archive/Armbian_26.11.3_Beagleplay_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "f55bf8292e40e5f5c3fd438ce6b2bd17bb6428f4f531f0407c61332b3a1c1ab2",
       "image_download_size": 550878168
@@ -1601,7 +1601,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/beagleplay/archive/Armbian_26.11.3_Beagleplay_resolute_vendor_6.18.13_gnome_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/beagleplay/archive/Armbian_26.11.3_Beagleplay_resolute_vendor_6.18.13_gnome_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "4c514f310faeaba6f05c32655a69e238dac2c0f1f73f1e29387a697d94bad815",
       "image_download_size": 1146919912
@@ -1616,7 +1616,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/beagleplay/archive/Armbian_26.11.3_Beagleplay_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/beagleplay/archive/Armbian_26.11.3_Beagleplay_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "0c82c694f0c13c59b8c65f6e9cce5269d86bb76cc46816642f260cb97b6c0f13",
       "image_download_size": 1336799740
@@ -1676,7 +1676,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/tmds62levm/archive/Armbian_26.11.3_Tmds62levm_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/tmds62levm/archive/Armbian_26.11.3_Tmds62levm_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "ea4ea28a51f9ac3586a784f2fbe95dc0a7f7b39cb0eabc420644a0d47c4fcfe4",
       "image_download_size": 419213564
@@ -1691,7 +1691,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/tmds62levm/archive/Armbian_26.11.3_Tmds62levm_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/tmds62levm/archive/Armbian_26.11.3_Tmds62levm_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "29061d2e5abbc110e6e48d0d28ecfe9ea17caf0cff999f2f0686afe831023f57",
       "image_download_size": 409855744
@@ -1706,7 +1706,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/tmds62levm/archive/Armbian_26.11.3_Tmds62levm_resolute_vendor_6.18.13_gnome_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/tmds62levm/archive/Armbian_26.11.3_Tmds62levm_resolute_vendor_6.18.13_gnome_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "62b21b77b24f20ef71703eded0b415421a2083199348581475bc32ebe3eb38f4",
       "image_download_size": 1138245876
@@ -1721,7 +1721,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/tmds62levm/archive/Armbian_26.11.3_Tmds62levm_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/tmds62levm/archive/Armbian_26.11.3_Tmds62levm_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "ba10e832b403baa16ed1682f01eda52ea4abce0c52ce46f626e6db719553a6c3",
       "image_download_size": 1318277632
@@ -1781,7 +1781,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am64b/archive/Armbian_26.11.3_Sk-am64b_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am64b/archive/Armbian_26.11.3_Sk-am64b_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "74f35744eb3d862743bc95020f39697b97f5b7c114922c57bfd2e9e8946cab22",
       "image_download_size": 415877208
@@ -1796,7 +1796,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am64b/archive/Armbian_26.11.3_Sk-am64b_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am64b/archive/Armbian_26.11.3_Sk-am64b_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "7d8facddf7562cbd38329e4325a92a8c49f880be9005bfa7ba2a24efe23c5723",
       "image_download_size": 418190028
@@ -1856,7 +1856,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/tmds64evm/archive/Armbian_26.11.3_Tmds64evm_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/tmds64evm/archive/Armbian_26.11.3_Tmds64evm_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "c9e147a0ff4153592c0c2b879a8e4104a6fb70cf31929bc55ad78d578b32a4c4",
       "image_download_size": 410609680
@@ -1871,7 +1871,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/tmds64evm/archive/Armbian_26.11.3_Tmds64evm_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/tmds64evm/archive/Armbian_26.11.3_Tmds64evm_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "efacb037abb2f359aa82ef2ad871380d04ffaa0de990a389d41cc08e2e2668a8",
       "image_download_size": 421261292
@@ -1931,7 +1931,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am68/archive/Armbian_26.11.3_Sk-am68_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am68/archive/Armbian_26.11.3_Sk-am68_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "e1f7db61c1d479a5a61ecd337f4a0ccd29249a53dcce013d67b9fddef9522cfc",
       "image_download_size": 414043048
@@ -1946,7 +1946,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am68/archive/Armbian_26.11.3_Sk-am68_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am68/archive/Armbian_26.11.3_Sk-am68_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "3441a9f5966da7219d0eb4d7e66ee953499059201faa0c818f80041fbf9b4cb2",
       "image_download_size": 424120852
@@ -1961,7 +1961,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am68/archive/Armbian_26.11.3_Sk-am68_resolute_vendor_6.18.13_gnome_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am68/archive/Armbian_26.11.3_Sk-am68_resolute_vendor_6.18.13_gnome_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "353d053903a98a6ec602f7d7f2ad0e750a531767d4b6cf51c6458937e05bba7a",
       "image_download_size": 1150309204
@@ -1976,7 +1976,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am68/archive/Armbian_26.11.3_Sk-am68_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am68/archive/Armbian_26.11.3_Sk-am68_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "a2ac10d798d9207122cd0233b19ddb7691d805689fa1dcf4e3c448772eefa6ea",
       "image_download_size": 1321026836
@@ -2036,7 +2036,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am69/archive/Armbian_26.11.3_Sk-am69_trixie_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am69/archive/Armbian_26.11.3_Sk-am69_trixie_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "f3360b1a70c20886ff76a974900fc746f4bc2c33cd91721b7283cf5527c4fcdb",
       "image_download_size": 413749148
@@ -2051,7 +2051,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am69/archive/Armbian_26.11.3_Sk-am69_resolute_vendor_6.18.13_minimal.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am69/archive/Armbian_26.11.3_Sk-am69_resolute_vendor_6.18.13_minimal.img.xz",
       "format": "img.xz",
       "image_download_sha256": "80ecaa54c4f57faabeef423a217890ce39264e617ceea5e36c07e96cf3e8fcf7",
       "image_download_size": 415241696
@@ -2066,7 +2066,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am69/archive/Armbian_26.11.3_Sk-am69_resolute_vendor_6.18.13_gnome_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am69/archive/Armbian_26.11.3_Sk-am69_resolute_vendor_6.18.13_gnome_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "ca3d853a292698ac213205555fcbf10f18659cac381238d3f23528ac947fb35a",
       "image_download_size": 1140563528
@@ -2081,7 +2081,7 @@
       "version": "26.11.3",
       "release_date": "2026-11-25",
       "channel": "community",
-      "url": "https://dl.armbian.com/sk-am69/archive/Armbian_26.11.3_Sk-am69_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
+      "url": "https://armbian.lv.auroradev.org/dl/sk-am69/archive/Armbian_26.11.3_Sk-am69_resolute_vendor_6.18.13_kde-plasma_desktop.img.xz",
       "format": "img.xz",
       "image_download_sha256": "3803dbf43f4453f04946f3984d9f8ce5e68528ce6385921f9871db077b86155a",
       "image_download_size": 1323926152
