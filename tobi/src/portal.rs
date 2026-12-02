@@ -103,9 +103,8 @@ fn static_asset(path: &str) -> Option<(&str, &'static str)> {
     let name = path.strip_prefix('/')?;
     let mime = match name {
         "" | "index.html" => return Some(("index.html", "text/html; charset=utf-8")),
-        "portal.js" | "live-network.js" | "live-installer.js" | "live-proxy.js" => {
-            "text/javascript; charset=utf-8"
-        }
+        "portal.js" | "catalog.js" | "install-stats.js" | "live-network.js"
+        | "live-installer.js" | "live-proxy.js" => "text/javascript; charset=utf-8",
         "portal.css" => "text/css; charset=utf-8",
         "assets/ti-logo.png" => "image/png",
         "assets/am62l-evm.webp" => "image/webp",

@@ -8,7 +8,9 @@ Without Ethernet, join the board’s open setup network (for example, `TMDS62LEV
 
 If the board cannot reach the catalog, open **Proxy settings** and choose **Texas Instruments proxy**, **Manual proxy**, or **Board default**. **Save and retry catalog** applies the choice to catalog requests and image downloads for this installer session.
 
-Select an image for the detected board and a storage device. Review the device name, path and erase confirmation before starting. The board downloads and writes the image, verifies it and reports progress to the browser. You can reopen the page to follow an installation in progress. Writing to the MicroSD card used to boot TOBI replaces the installer on that card.
+The catalog groups images by category in the same order as the board console. Each image lists its version, release channel, format and download size when available. Select an image and storage device, then review the device name, path and erase confirmation. Writing to the MicroSD card used to boot TOBI replaces the installer on that card.
+
+During installation, the board reports bytes downloaded, bytes written to storage, both transfer speeds and elapsed time. When the download size and speed are known, it also estimates the time left for the download. Local images show read speed. You can reopen the page to follow the same job through syncing, verification and completion.
 
 ## Local development
 

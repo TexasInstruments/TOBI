@@ -1,4 +1,5 @@
 //! One board-owned installation job, shared by all browser connections.
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
@@ -58,8 +59,109 @@ struct Job {
     storage: Option<(String, String)>,
     current: u64,
     total: Option<u64>,
+    stats: Option<TransferStats>,
     can_reboot: bool,
     deadline: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+struct TransferSample {
+    at: Instant,
+    source: u64,
+    written: u64,
+}
+
+struct TransferStats {
+    started: Instant,
+    finished: Option<Instant>,
+    remote: bool,
+    source_total: Option<u64>,
+    write_total: Option<u64>,
+    latest: TransferSample,
+    // At most one baseline per second. Polling clients share the same five-second window.
+    samples: VecDeque<TransferSample>,
+}
+
+impl TransferStats {
+    fn new(image: &ImageEntry, now: Instant) -> Self {
+        Self {
+            started: now,
+            finished: None,
+            remote: installer::is_remote_image(image),
+            source_total: image.image_download_size,
+            write_total: image.extract_size,
+            latest: TransferSample {
+                at: now,
+                source: 0,
+                written: 0,
+            },
+            samples: VecDeque::new(),
+        }
+    }
+
+    const WINDOW: Duration = Duration::from_secs(5);
+
+    fn record(&mut self, now: Instant, source: u64, written: u64) {
+        if source < self.latest.source || written < self.latest.written {
+            self.samples.clear(); // A new attempt starts from byte zero.
+        }
+        self.latest = TransferSample {
+            at: now,
+            source,
+            written,
+        };
+        while self
+            .samples
+            .front()
+            .is_some_and(|s| now.duration_since(s.at) > Self::WINDOW)
+        {
+            self.samples.pop_front();
+        }
+        if self
+            .samples
+            .back()
+            .is_none_or(|s| now.duration_since(s.at) >= Duration::from_secs(1))
+        {
+            self.samples.push_back(self.latest);
+        }
+    }
+
+    fn rates(&self, now: Instant) -> Option<(u64, u64)> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        if now.duration_since(self.latest.at) >= Self::WINDOW {
+            return Some((0, 0));
+        }
+        let base = self
+            .samples
+            .iter()
+            .find(|s| now.duration_since(s.at) <= Self::WINDOW)?;
+        let interval = now.duration_since(base.at);
+        if interval < Duration::from_secs(1) {
+            return None;
+        }
+        let per_second = |bytes: u64| (bytes as f64 / interval.as_secs_f64()).round() as u64;
+        Some((
+            per_second(self.latest.source - base.source),
+            per_second(self.latest.written - base.written),
+        ))
+    }
+
+    fn finish(&mut self, now: Instant) {
+        self.samples.clear();
+        self.finished = Some(now);
+    }
+
+    fn json(&self, now: Instant) -> Value {
+        let rates = self.rates(now);
+        json!({"sourceKind": if self.remote { "download" } else { "local" },
+            "elapsedSeconds":self.finished.unwrap_or(now).duration_since(self.started).as_secs(),
+            "sourceBytes":self.latest.source,"sourceTotal":self.source_total,
+            "writtenBytes":self.latest.written,"writeTotal":self.write_total,
+            "transferring":!self.samples.is_empty(),"sourceBytesPerSecond":rates.map(|r| r.0),
+            "writeBytesPerSecond":rates.map(|r| r.1)})
+    }
 }
 
 struct Review {
@@ -75,7 +177,7 @@ struct Review {
 
 fn image_json(image: &ImageEntry) -> Value {
     json!({"id":image.id,"name":image.name,"description":image.description,
-        "category":image.category_label(),"version":image.version,"format":image.format.label(),
+        "category":image.category_label(),"version":image.version,"channel":image.channel,"format":image.format.label(),
         "downloadBytes":image.image_download_size,"writeBytes":image.extract_size,
         "recommended":image.recommended})
 }
@@ -108,7 +210,8 @@ impl Job {
         json!({"state":state,"phase":self.phase,"message":self.message,
             "imageId":self.image.as_ref().map(|i| &i.0),"imageName":self.image.as_ref().map(|i| &i.1),
             "storageId":self.storage.as_ref().map(|i| &i.0),"storageName":self.storage.as_ref().map(|i| &i.1),
-            "current":self.current,"total":self.total,"canReboot":self.can_reboot,"rebootSeconds":seconds})
+            "current":self.current,"total":self.total,"stats":self.stats.as_ref().map(|s| s.json(Instant::now())),
+            "canReboot":self.can_reboot,"rebootSeconds":seconds})
     }
 
     fn accepts_install(&self) -> bool {
@@ -447,6 +550,7 @@ impl WebInstaller {
             phase: "Starting installation".into(),
             image: Some((review.image.id.clone(), review.image.name.clone())),
             storage: Some((target.id.clone(), target.name.clone())),
+            stats: Some(TransferStats::new(&review.image, Instant::now())),
             ..Job::default()
         };
         let request = InstallRequest {
@@ -468,11 +572,13 @@ impl WebInstaller {
                 for event in events {
                     let mut state = installer.lock();
                     let job = &mut state.job;
+                    let stats = job.stats.as_mut().expect("started job has transfer stats");
                     match event {
                         InstallEvent::Phase(text) => {
                             job.phase = text;
                             job.current = 0;
                             job.total = None;
+                            stats.samples.clear();
                         }
                         InstallEvent::Progress {
                             phase,
@@ -482,6 +588,11 @@ impl WebInstaller {
                             source_total,
                         } => {
                             job.phase = phase;
+                            if let Some(source) = source_current {
+                                stats.record(Instant::now(), source, current);
+                                stats.source_total = source_total;
+                                stats.write_total = total;
+                            }
                             if total.is_none() && source_total.is_some() {
                                 job.current = source_current.unwrap_or_default();
                                 job.total = source_total;
@@ -491,11 +602,13 @@ impl WebInstaller {
                             }
                         }
                         InstallEvent::Failed(text) => {
+                            stats.finish(Instant::now());
                             job.state = Phase::Failed;
                             job.message = text;
                             return;
                         }
                         InstallEvent::Complete(text) => {
+                            stats.finish(Instant::now());
                             job.state = Phase::Complete;
                             job.message = text;
                             job.phase = "Installation complete".into();
@@ -512,6 +625,9 @@ impl WebInstaller {
                     }
                 }
                 let mut state = installer.lock();
+                if let Some(stats) = state.job.stats.as_mut() {
+                    stats.finish(Instant::now());
+                }
                 state.job.state = Phase::Failed;
                 state.job.message =
                     "The installation worker stopped before reporting completion.".into();
@@ -616,6 +732,40 @@ mod tests {
         let web = WebInstaller::new(board, args);
         web.lock().catalog = Some(catalog.images);
         (dir, web, target.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn transfer_stats_follow_the_source_and_writer_across_stalls_retries_and_completion() {
+        let (_dir, web, _) = fixture("mock", false);
+        let mut image = web.lock().catalog.as_ref().unwrap()[0].clone();
+        image.url = "https://example.invalid/os.img.xz".into();
+        image.image_download_size = Some(1000);
+        image.extract_size = None;
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut stats = TransferStats::new(&image, start);
+        stats.record(at(0), 0, 0);
+        assert!(stats.json(at(0))["sourceBytesPerSecond"].is_null());
+        stats.record(at(1), 100, 350);
+        stats.record(at(2), 200, 700);
+        let json = stats.json(at(2));
+        assert_eq!(json["sourceKind"], "download");
+        assert_eq!(json["sourceBytesPerSecond"], 100);
+        assert_eq!(json["writeBytesPerSecond"], 350);
+        assert_eq!(json["sourceTotal"], 1000);
+        assert!(json["writeTotal"].is_null());
+        assert_eq!(stats.json(at(7))["sourceBytesPerSecond"], 0);
+
+        stats.record(at(8), 0, 0);
+        stats.record(at(9), 20, 90);
+        assert_eq!(stats.json(at(9))["sourceBytesPerSecond"], 20);
+        stats.finish(at(10));
+        let done = stats.json(at(30));
+        assert_eq!(done["elapsedSeconds"], 10);
+        assert_eq!(done["sourceBytes"], 20);
+        assert_eq!(done["writtenBytes"], 90);
+        assert_eq!(done["transferring"], false);
+        assert!(done["sourceBytesPerSecond"].is_null());
     }
 
     #[test]

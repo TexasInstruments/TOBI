@@ -17,21 +17,24 @@
     { name: "Workshop", security: "WPA2 Personal", strength: "Good", quality: 2 },
     { name: "Guest network", security: "Open", strength: "Fair", quality: 1 }
   ];
-  // A small sample from the TMDS62LEVM entries in the repository's catalog.json.
+  // TMDS62LEVM sample in the order returned by the board's catalog API.
   const images = [
     {
       name: "TI Processor SDK Linux AM62L", category: "Yocto", version: "12.01.00.05.03",
-      size: "1.29 GB", recommended: true,
+      channel: "stable", format: "wic.xz", size: "1.29 GB", downloadBytes: 1293529632, recommended: true,
       description: "Default Yocto SD-card image from the TI Processor SDK Linux for AM62L."
     }, {
       name: "TI Debian Trixie AM62L", category: "Debian", version: "12.01.00.05.03",
-      size: "555 MB", description: "Debian Trixie image for TMDS62LEVM from the TI Processor SDK release."
-    }, {
-      name: "TI Buildroot AM62L", category: "Buildroot", version: "12.01.00.05.03",
-      size: "336 MB", raw: true, description: "Buildroot SD-card image from the TI Processor SDK Linux for AM62L."
+      channel: "stable", format: "img.xz", size: "555 MB", downloadBytes: 555156044,
+      description: "Debian Trixie image for TMDS62LEVM from the TI Processor SDK release."
     }, {
       name: "Armbian Trixie Minimal TMDS62LEVM", category: "Community", version: "26.11.3",
-      size: "419 MB", description: "Community Debian 13 Trixie image with a minimal command-line environment."
+      channel: "community", format: "img.xz", size: "419 MB", downloadBytes: 419213564,
+      description: "Community Debian 13 Trixie image with a minimal command-line environment."
+    }, {
+      name: "TI Buildroot AM62L", category: "Buildroot", version: "12.01.00.05.03",
+      channel: "stable", format: "raw", size: "336 MB", downloadBytes: 335544832, raw: true,
+      description: "Buildroot SD-card image from the TI Processor SDK Linux for AM62L."
     }
   ];
 
@@ -271,14 +274,13 @@
     workspace.innerHTML = '<h2 tabindex="-1">OS catalog</h2>' +
       '<p class="note">' + icon("check") + '<span>Connected via <strong id="uplink"></strong> · UTC synchronized</span></p>' +
       '<p class="note">New network address (simulated): <strong>192.168.1.42</strong></p>' +
-      '<div class="section-head"><h3>Images for TMDS62LEVM</h3></div>' +
-      '<div class="catalog-list">' + images.map((image, index) =>
-        '<button type="button" class="catalog-row" id="image-' + index + '"><span class="row-copy"><strong>' +
-        image.name + '</strong><small>' + (image.recommended ? "Recommended · " : "") + image.category +
-        ' · ' + image.size + '</small></span>' + icon("chevron", "chevron") + '</button>').join("") + '</div>' +
+      '<p id="catalog-board">Images for TMDS62LEVM</p>' +
       '<p class="note">This preview includes four sample images from the board catalog.</p>' + (ethernetArrival ? "" : backButton("Back to network connection"));
     workspace.querySelector("#uplink").textContent = uplink;
-    images.forEach((image, index) => action("#image-" + index, () => showImage(index)));
+    workspace.querySelector("#catalog-board").after(window.tobiCatalogList(images, {
+      sizeLabel: image => image.size,
+      choose: (_image, index) => showImage(index)
+    }));
     if (!ethernetArrival) action("#back", goBackToNetworks);
     focus(focusIndex === undefined ? "h2" : "#image-" + focusIndex);
     announce("The sample OS catalog is ready.");
@@ -299,7 +301,8 @@
     setStep(1);
     const image = images[index];
     workspace.innerHTML = '<h2 tabindex="-1">' + image.name + '</h2><p>' + image.description + '</p>' +
-      details([["Board", "TMDS62LEVM"], ["Category", image.category], ["Version", image.version], ["Download size", image.size]]) +
+      details([["Board", "TMDS62LEVM"], ["Category", image.category], ["Version", image.version],
+        ["Channel", image.channel], ["Format", image.format], ["Download size", image.size]]) +
       '<div class="actions"><button type="button" class="btn" id="choose-target">Choose storage' + icon("arrow") + '</button>' +
       backButton("Back to catalog") + '</div>';
     action("#choose-target", () => showTargets(index));
@@ -376,11 +379,29 @@
     workspace.innerHTML = '<h2 tabindex="-1">Installing image</h2><p><strong>' + image.name + '</strong> on ' + target.name + '.</p>' +
       '<div class="progress-label"><label for="install-progress">Installation progress</label><span id="percent" aria-hidden="true">0%</span></div>' +
       '<progress id="install-progress" class="install-meter" max="100" value="0"></progress>' +
+      '<div id="transfer-stats"></div>' +
       '<ol class="checks install-phases">' + phases.map(phase => '<li>' + phase.label + '</li>').join("") + '</ol>' +
       '<p class="note">' + icon("info") + 'Simulated installation. Keep the board powered throughout a live install.</p>';
     const items = workspace.querySelectorAll(".install-phases li");
     const meter = workspace.querySelector("#install-progress");
     const percent = workspace.querySelector("#percent");
+    const statsPanel = workspace.querySelector("#transfer-stats");
+    // The offline example runs on an accelerated clock; live jobs use board counters.
+    const downloadSpeed = 12 * 1024 * 1024;
+    const expansion = image.raw ? 1 : 3;
+    function sampleStats() {
+      const start = phases[0].end;
+      const end = phases[1].end;
+      const fraction = Math.max(0, Math.min(1, (meter.value - start) / (end - start)));
+      const sourceBytes = Math.floor(image.downloadBytes * fraction);
+      return {
+        sourceKind: "download", sourceBytes, sourceTotal: image.downloadBytes,
+        writtenBytes: sourceBytes * expansion, writeTotal: image.raw ? image.downloadBytes : null,
+        transferring: meter.value >= start && meter.value < end,
+        sourceBytesPerSecond: downloadSpeed, writeBytesPerSecond: downloadSpeed * expansion,
+        elapsedSeconds: Math.floor(Math.min(meter.value, start) / 2 + sourceBytes / downloadSpeed + Math.max(0, meter.value - end) / 2)
+      };
+    }
     let phaseIndex = 0;
     function enterPhase() {
       items[phaseIndex].setAttribute("aria-current", "step");
@@ -389,24 +410,27 @@
     function advance() {
       meter.value += 5;
       percent.textContent = meter.value + "%";
+      const stats = sampleStats();
+      statsPanel.replaceChildren(window.tobiInstallStats(stats));
       if (meter.value >= phases[phaseIndex].end) {
         items[phaseIndex].removeAttribute("aria-current");
         items[phaseIndex].classList.add("complete");
         phaseIndex++;
         if (phaseIndex === phases.length) {
-          showComplete(image, target);
+          showComplete(image, target, stats);
           return;
         }
         enterPhase();
       }
       timer = setTimeout(advance, 240);
     }
+    statsPanel.append(window.tobiInstallStats(sampleStats()));
     focus("h2");
     enterPhase();
     timer = setTimeout(advance, 400);
   }
 
-  function showComplete(image, target) {
+  function showComplete(image, target, stats) {
     pauseTimer();
     const isSd = target.id === "sd";
     const guide = isSd
@@ -421,6 +445,7 @@
       '<p><strong>' + image.name + '</strong> is installed on the simulated ' + target.medium + '.</p>' +
       '<div class="section-head"><h3>Boot from ' + target.medium + '</h3></div>' + guide +
       '<div class="actions"><button type="button" class="btn" id="reboot">Reboot board</button></div>';
+    workspace.querySelector(".section-head").before(window.tobiInstallStats(stats));
     action("#reboot", () => reboot(image, target));
     focus("h2");
     announce(isSd ? "Installation complete. Rebooting in 10 seconds." : "Installation complete. Ready for manual reboot.");

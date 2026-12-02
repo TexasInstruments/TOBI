@@ -146,17 +146,12 @@
       panel.append(element('p', 'Loading images for this board…'));
     }
     if (images.length) {
-      if (boardName) panel.append(element('h3', 'Images for ' + boardName));
-      const list = element('div', undefined, 'catalog-list');
-      for (const image of images) {
-        const row = button('', () => { imageId = image.id; storageId = undefined; go('image'); }, 'catalog-row');
-        const copy = element('span', undefined, 'row-copy');
-        const meta = [image.recommended && 'Recommended', image.category, size(image.downloadBytes)].filter(Boolean);
-        copy.append(element('strong', image.name), element('small', meta.join(' · ')));
-        row.append(copy);
-        list.append(row);
-      }
-      panel.append(list);
+      if (boardName) panel.append(element('p', 'Images for ' + boardName));
+      panel.append(window.tobiCatalogList(images, {
+        sizeLabel: image => size(image.downloadBytes),
+        choose: image => { imageId = image.id; storageId = undefined; go('image'); },
+        disabled: Boolean(pending)
+      }));
     } else if (localOnly || (snapshot.catalogState !== 'loading' && !snapshot.catalogMessage)) {
       panel.append(element('p', localOnly ? 'No local images found. Connect media containing a compatible image and rescan.' : 'No installable images were found for this board.'));
     }
@@ -177,9 +172,12 @@
   function imageDetails(image) {
     heading(image.name);
     if (image.description) panel.append(element('p', image.description));
-    details([['Board', boardName], ['Category', image.category], ['Version', image.version],
+    details([['Board', boardName], ['Category', image.category], ['Version', image.version], ['Channel', image.channel],
       ['Format', image.format], ['Download size', size(image.downloadBytes)], ['Installed size', size(image.writeBytes)]]);
-    actions(button('Choose storage', () => go('storage')), button('Back to catalog', () => go('catalog'), 'text-link'));
+    actions(button('Choose storage', () => go('storage')), button('Back to catalog', () => {
+      go('catalog');
+      Array.from(panel.querySelectorAll('.catalog-row')).find(row => row.value === image.id)?.focus();
+    }, 'text-link'));
   }
 
   function chooseStorage(image) {
@@ -258,19 +256,27 @@
     heading(titles[job.state] || 'Installation status');
     details([['Image', name], ['Storage', target]]);
     if (job.state === 'installing') {
-      panel.append(element('p', job.phase || 'Preparing installation', 'section-head'));
+      const label = element('div', undefined, 'progress-label');
+      label.append(element('strong', job.phase || 'Preparing installation'));
       const meter = element('progress', undefined, 'install-meter');
       meter.setAttribute('aria-label', job.phase || 'Installation progress');
-      let progress = '';
       if (Number.isFinite(job.current) && job.current >= 0 && job.total > 0) {
         meter.max = job.total;
         meter.value = Math.min(job.current, job.total);
-        progress = Math.floor(100 * meter.value / meter.max) + '%';
+        let progress = Math.floor(100 * meter.value / meter.max) + '%';
+        if (job.stats?.transferring) {
+          if (job.stats.writeTotal > 0) progress += ' written';
+          else progress += job.stats.sourceKind === 'download' ? ' downloaded' : ' read';
+        }
+        meter.setAttribute('aria-valuetext', progress);
+        const percent = element('span', progress);
+        percent.setAttribute('aria-hidden', 'true');
+        label.append(percent);
       }
-      panel.append(meter);
-      if (progress) panel.append(element('p', progress, 'note'));
-      panel.append(element('p', 'Keep the board powered until installation finishes.'));
+      panel.append(label, meter);
     }
+    if (job.stats) panel.append(window.tobiInstallStats(job.stats, !readMessage));
+    if (job.state === 'installing') panel.append(element('p', 'Keep the board powered until installation finishes.', 'note'));
     if (job.message) {
       const message = element('p', job.message);
       message.style.whiteSpace = 'pre-line';

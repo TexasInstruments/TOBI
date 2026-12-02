@@ -108,14 +108,15 @@ fn run_mock_install(request: &InstallRequest, tx: &Sender<InstallEvent>) -> anyh
         .extract_size
         .or(request.image.image_download_size)
         .unwrap_or(100);
+    let source_total = request.image.image_download_size.unwrap_or(total);
     for step in 0..=100 {
         let current = total.saturating_mul(step) / 100;
         tx.send(InstallEvent::Progress {
             phase: "Simulating download, decompression, write, and verify".to_string(),
             current,
             total: Some(total),
-            source_current: Some(current),
-            source_total: Some(total),
+            source_current: Some(source_total.saturating_mul(step) / 100),
+            source_total: Some(source_total),
         })?;
         thread::sleep(Duration::from_millis(28));
     }
@@ -293,6 +294,15 @@ fn write_image_once(
             last_memory_log = written;
         }
     }
+    // A decoder may read the end of the compressed stream while returning zero
+    // output bytes. Report that final source offset before the sync phase.
+    tx.send(InstallEvent::Progress {
+        phase: "Writing image".to_string(),
+        current: written,
+        total,
+        source_current: Some(decoded.get_ref().bytes_read()),
+        source_total: request.image.image_download_size,
+    })?;
     tx.send(InstallEvent::Phase("Syncing target".to_string()))?;
     writer.flush().context("failed to flush target writes")?;
     writer
@@ -565,7 +575,7 @@ fn open_image_source(
     Ok(Box::new(BufReader::new(file)))
 }
 
-fn is_remote_image(image: &ImageEntry) -> bool {
+pub(crate) fn is_remote_image(image: &ImageEntry) -> bool {
     image.url.starts_with("http://") || image.url.starts_with("https://")
 }
 
