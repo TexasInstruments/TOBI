@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-02T16:22:06Z",
+  "generated_at": "2026-12-02T16:30:21Z",
   "devices": [
     {
       "id": "sk-am62p-lp",
@@ -1049,6 +1049,24 @@
       "image_download_sha256": "ac5d5274b1a25ba6dbce081dc08c87b03bdc448ddc8b04c2649438145cf368bc",
       "extract_size": 222507008,
       "extract_sha256": "70ef0f383448dffaa4cd6bee222e9d2c26319f7f14f8efd860d9b587ab544b0c",
+      "decoder_memory_size": 8454776
+    },
+    {
+      "id": "tobi-flasher-tmds62levm-2026.10.5",
+      "name": "TOBI Flasher TMDS62LEVM 2026.10.5 (AM62L hotfix)",
+      "description": "Corrected TOBI 2026.10.5 recovery SD-card image for TMDS62LEVM with the AM62L initramfs load address fix.",
+      "devices": ["tmds62levm"],
+      "category": "TOBI",
+      "recommended": false,
+      "version": "2026.10.5",
+      "release_date": "2026-12-02",
+      "channel": "stable",
+      "url": "https://github.com/TexasInstruments/TOBI/releases/download/v2026.10.5/TOBI-2026.10.5-TMDS62LEVM-initramfs-fix.img.xz",
+      "format": "img.xz",
+      "image_download_size": 34620056,
+      "image_download_sha256": "3364d2262b99f7113974940c0b51c23571c6a21de2aad89e36b6a56ed90783f6",
+      "extract_size": 222507008,
+      "extract_sha256": "cc65aed36729e836a74f335d64d9a828acff620e46c86e01e486eef556f116c0",
       "decoder_memory_size": 8454776
     },
     {
