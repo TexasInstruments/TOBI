@@ -1,5 +1,7 @@
 # TOBI
 
+<img width="1366" height="907" alt="Web_UI" src="https://github.com/user-attachments/assets/6718f835-cbc7-420e-b34f-6a3c78864ce7" />
+
 **TOBI** is the **Texas Instruments Out of Box Installer** for Texas Instruments Sitara starter kit evaluation modules. It boots a small RAM-resident Linux environment, presents a terminal UI, downloads a selected OS image, streams/decompresses it directly to target media, and prepares the installed image for boot.
 
 TOBI supports these starter kits and EVMs:
