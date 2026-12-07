@@ -179,7 +179,7 @@ fn image_json(image: &ImageEntry) -> Value {
     json!({"id":image.id,"name":image.name,"description":image.description,
         "category":image.category_label(),"version":image.version,"channel":image.channel,"format":image.format.label(),
         "downloadBytes":image.image_download_size,"writeBytes":image.extract_size,
-        "recommended":image.recommended})
+        "recommended":image.recommended,"persistentEmmc":image.is_persistent_emmc()})
 }
 
 fn storage_json(target: &InstallTarget) -> Value {
@@ -254,7 +254,8 @@ impl WebInstaller {
         };
         let state = self.lock();
         let images: Vec<_> = state.catalog.iter().flatten().map(image_json).collect();
-        json!({"catalogState":if state.loading {"loading"} else if state.catalog_message.is_empty() {"ready"} else {"error"},
+        json!({"residentEmmc":crate::persistent::resident_boot(self.mode).unwrap_or(false),
+            "catalogState":if state.loading {"loading"} else if state.catalog_message.is_empty() {"ready"} else {"error"},
             "catalogMessage":state.catalog_message,"images":images,"storage":storage,
             "storageMessage":error,"proxyMode":state.proxy_mode.unwrap_or("default"),"job":state.job.json()})
     }
@@ -351,10 +352,19 @@ impl WebInstaller {
     fn collect_images(&self, generation: u64, proxy: Option<&str>) -> (Vec<ImageEntry>, String) {
         let mut images = Vec::new();
         let mut messages = Vec::new();
-        match scan_custom_images() {
+        match scan_custom_images(self.mode) {
             Ok(local) => {
                 for image in local {
-                    let mut image = image.into_image_entry();
+                    let mut image = match image.into_image_entry() {
+                        Ok(image) => image,
+                        Err(error) => {
+                            messages.push(error.to_string());
+                            continue;
+                        }
+                    };
+                    if image.is_persistent_emmc() && !image.devices.iter().any(|id| Some(id) == self.board.id.as_ref()) {
+                        continue;
+                    }
                     image.id = format!(
                         "local:{}",
                         hex::encode(Sha256::digest(image.url.as_bytes()))
@@ -417,6 +427,7 @@ impl WebInstaller {
             entries.next().is_none(),
             "This image has an ambiguous catalog identifier."
         );
+        installer::validate_install_destination(self.mode, &image, self.board.id.as_deref(), &target)?;
         crate::memory::ensure_image_memory(&image)?;
         let mut source = None;
         let mut target_file = None;
@@ -706,7 +717,7 @@ mod tests {
             size_bytes: Some(10),
             format: crate::manifest::ImageFormat::Raw,
         }
-        .into_image_entry();
+        .into_image_entry().unwrap();
         let mut catalog = manifest::fallback_catalog();
         catalog.images = vec![ImageEntry {
             id: "os".into(),

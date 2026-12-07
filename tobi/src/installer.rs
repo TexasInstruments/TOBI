@@ -17,10 +17,10 @@ use zstd::stream::read::Decoder as ZstdDecoder;
 
 use crate::boot_patch::{
     BootPatchReport, BootPatchStatus, EmmcBootPartition, patch_installed_boot_media,
-    patch_installed_boot_media_with_boot_partition, target_needs_boot_patch,
+    target_needs_boot_patch,
 };
 use crate::boot_source::{boot_target_identity, current_boot_target};
-use crate::device::InstallTarget;
+use crate::device::{InstallTarget, TargetKind};
 use crate::manifest::{ImageEntry, ImageFormat};
 use crate::memory::ensure_image_memory;
 
@@ -91,7 +91,47 @@ pub(crate) fn start_install_with_media(
     rx
 }
 
+/// Shared by target review and the writer. Always recheck immediately before install.
+pub fn validate_install_destination(
+    mode: RunMode,
+    image: &ImageEntry,
+    board_id: Option<&str>,
+    target: &InstallTarget,
+) -> anyhow::Result<()> {
+    image.validate_persistent_target(board_id, target)?;
+    if target.kind == TargetKind::File || mode == RunMode::Mock {
+        return Ok(());
+    }
+    let resident = crate::persistent::resident_boot(mode)?;
+    if resident {
+        // Device hints supplied by --target can refer to a partition or alias.
+        // Only whole devices enumerated by sysfs may be selected from resident recovery.
+        let inventory = crate::device::list_devices(crate::device::DeviceMode::Live, None)?;
+        let actual = inventory
+            .iter()
+            .find(|disk| disk.path == target.path && disk.kind == target.kind)
+            .context("resident recovery requires a recognized whole storage device")?;
+        validate_resident_install(actual.kind, image.is_persistent_emmc())?;
+    }
+    Ok(())
+}
+
+fn validate_resident_install(target: TargetKind, persistent_image: bool) -> anyhow::Result<()> {
+    if target == TargetKind::Emmc && !persistent_image {
+        bail!(
+            "This image would erase resident TOBI from eMMC. Choose a persistent eMMC OS image, or use installer SD media to replace the whole disk."
+        );
+    }
+    Ok(())
+}
+
 fn run_mock_install(request: &InstallRequest, tx: &Sender<InstallEvent>) -> anyhow::Result<()> {
+    validate_install_destination(
+        request.run_mode,
+        &request.image,
+        request.board_id.as_deref(),
+        &request.target,
+    )?;
     tx.send(InstallEvent::Phase(
         "Preparing RAM-only installer environment".to_string(),
     ))?;
@@ -147,6 +187,15 @@ fn run_live_install(
         Path::new("/run/tobi-install.lock").to_path_buf()
     };
     let _install_lock = lock_install(&install_lock_path)?;
+    validate_install_destination(
+        request.run_mode,
+        &request.image,
+        request.board_id.as_deref(),
+        &request.target,
+    )?;
+    if request.update_boot_media && crate::persistent::resident_boot(request.run_mode)? {
+        bail!("Whole-device TOBI self-update is disabled in resident recovery.");
+    }
     ensure_image_memory(&request.image)?;
     log_memory_snapshot("live install: start");
 
@@ -218,10 +267,32 @@ fn write_image_once(
             .write(true)
             .open(&request.target.path)
             .context("failed to open the current boot media for update")?
+    } else if request.image.is_persistent_emmc() {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_EXCL | libc::O_NOFOLLOW)
+            .open(&request.target.path)
+            .context("persistent eMMC target is mounted, busy, or unavailable")?
     } else {
         open_target(&request.target.path)?
     };
 
+    if request.target.kind == TargetKind::File && !target.metadata()?.is_file() {
+        bail!("the reviewed file target is no longer a regular file");
+    }
+    if request.image.is_persistent_emmc() {
+        // The UI size/label is a snapshot. Recheck physical MMC type, capacity,
+        // and node identity using the actual descriptor on every retry.
+        boot_target_identity(RunMode::Live, &request.target)?;
+        let required = request
+            .image
+            .extract_size
+            .context("persistent image has no extracted size")?;
+        if opened_update_capacity(&target, &request.target.path)? < required {
+            bail!("the opened eMMC is too small for the persistent image");
+        }
+    }
     if request.update_boot_media {
         let current = current_boot_target(RunMode::Live, std::slice::from_ref(&request.target))
             .context("current boot media could not be verified before writing the update")?;
@@ -265,6 +336,11 @@ fn write_image_once(
             .context("failed while reading image stream")?;
         if count == 0 {
             break;
+        }
+        if request.image.is_persistent_emmc()
+            && total.is_some_and(|limit| written.saturating_add(count as u64) > limit)
+        {
+            bail!("persistent image exceeds its declared extracted size");
         }
         writer
             .write_all(&buffer[..count])
@@ -329,8 +405,21 @@ fn write_image_once(
     if let Some(phase) = verification_phase {
         tx.send(InstallEvent::Phase(phase.to_string()))?;
     }
+    if request.image.is_persistent_emmc() && request.image.format.is_compressed() {
+        // Some decoders stop at the end of the first frame. Include any remaining
+        // bytes (e.g. XZ padding) in the publisher's compressed-file checksum.
+        let expected = request
+            .image
+            .image_download_size
+            .context("persistent image has no download size")?;
+        let remaining = expected
+            .saturating_sub(decoded.get_ref().bytes_read())
+            .saturating_add(1);
+        io::copy(&mut decoded.get_mut().take(remaining), &mut io::sink())
+            .context("could not finish verifying the persistent image download")?;
+    }
     let downloaded = decoded.get_ref().bytes_read();
-    if !request.image.format.is_compressed() {
+    if !request.image.format.is_compressed() || request.image.is_persistent_emmc() {
         let downloaded_hash = decoded.get_ref().sha256_hex();
         verify_download_size(request.image.image_download_size, downloaded)?;
         verify_hash(
@@ -340,6 +429,12 @@ fn write_image_once(
         )?;
     }
 
+    if request.image.is_persistent_emmc() {
+        anyhow::ensure!(
+            request.image.extract_size == Some(written),
+            "persistent image extracted size mismatch"
+        );
+    }
     let extracted_hash = hex::encode(output_hash.finalize());
     verify_hash(
         "extracted image",
@@ -368,6 +463,20 @@ fn opened_update_capacity(file: &File, path: &Path) -> anyhow::Result<u64> {
             "the opened update device does not match the verified boot media; no data was written"
         );
     }
+    // A stale /dev/mmcblkN node can still point at a different physical disk.
+    // Match the opened descriptor to the sysfs disk whose type and CID we read.
+    let name = path.file_name().context("MMC target has no device name")?;
+    let sys_dev = fs::read_to_string(Path::new("/sys/class/block").join(name).join("dev"))
+        .context("cannot verify the physical MMC device number")?;
+    let opened_dev = format!(
+        "{}:{}",
+        libc::major(opened.rdev()),
+        libc::minor(opened.rdev())
+    );
+    anyhow::ensure!(
+        sys_dev.trim() == opened_dev,
+        "the opened device is not the selected physical MMC disk"
+    );
     let mut capacity = 0_u64;
     // linux/fs.h defines BLKGETSIZE64 as _IOR(0x12, 114, size_t).
     // The libc crate does not expose this request on the supported ARM64/x86 builds.
@@ -385,6 +494,22 @@ fn opened_update_capacity(file: &File, path: &Path) -> anyhow::Result<u64> {
 #[cfg(not(target_os = "linux"))]
 fn opened_update_capacity(_file: &File, _path: &Path) -> anyhow::Result<u64> {
     bail!("automatic boot-media updates require the Linux RAM environment");
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn mount_image_sources() -> anyhow::Result<()> {
+    let helper = Path::new("/usr/share/tobi/mount-image-source");
+    if helper.exists() {
+        let _lock = lock_install(Path::new("/run/tobi-install.lock"))?;
+        let status = std::process::Command::new(helper)
+            .status()
+            .context("cannot check attached image media")?;
+        anyhow::ensure!(
+            status.success(),
+            "unable to mount the attached image library"
+        );
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -453,13 +578,12 @@ fn patch_boot_media_after_install(
         source_total: None,
     })?;
 
-    let report = match emmc_boot_partition_for_board(request.board_id.as_deref()) {
-        EmmcBootPartition::Boot0 => patch_installed_boot_media_with_boot_partition(
-            &request.target,
-            EmmcBootPartition::Boot0,
-        ),
-        EmmcBootPartition::UserArea => patch_installed_boot_media(&request.target),
-    };
+    let report = patch_installed_boot_media(
+        &request.target,
+        emmc_boot_partition_for_board(request.board_id.as_deref()),
+        request.board_id.as_deref(),
+        request.image.is_persistent_emmc(),
+    );
     tx.send(InstallEvent::Progress {
         phase: "Patching boot media".to_string(),
         current: 1,
@@ -493,7 +617,11 @@ fn complete_successful_live_install(
     let _ = Command::new("sync").status();
     log_memory_snapshot("live install: complete");
 
-    let reboot_line = if request.target.kind == crate::device::TargetKind::Emmc {
+    let reboot_line = if request.image.is_persistent_emmc()
+        && crate::persistent::resident_boot(request.run_mode).unwrap_or(false)
+    {
+        "\n\nReboot from eMMC. The menu starts the installed OS by default. Select TOBI Recovery to return to the installer.".to_owned()
+    } else if request.target.kind == crate::device::TargetKind::Emmc {
         if let Some(guide) = request
             .board_id
             .as_deref()
@@ -905,6 +1033,7 @@ fn parse_content_range(range: &str) -> Option<(u64, Option<u64>)> {
 
 pub trait ReadWithHash: Read {
     fn get_ref(&self) -> &HashingReader<Box<dyn Read + Send>>;
+    fn get_mut(&mut self) -> &mut HashingReader<Box<dyn Read + Send>>;
 }
 
 struct DecoderWithHash<R> {
@@ -927,11 +1056,19 @@ impl ReadWithHash for DecoderWithHash<HashingReader<Box<dyn Read + Send>>> {
     fn get_ref(&self) -> &HashingReader<Box<dyn Read + Send>> {
         &self.inner
     }
+
+    fn get_mut(&mut self) -> &mut HashingReader<Box<dyn Read + Send>> {
+        &mut self.inner
+    }
 }
 
 impl ReadWithHash for DecoderWithHash<XzDecoder<HashingReader<Box<dyn Read + Send>>>> {
     fn get_ref(&self) -> &HashingReader<Box<dyn Read + Send>> {
         self.inner.get_ref()
+    }
+
+    fn get_mut(&mut self) -> &mut HashingReader<Box<dyn Read + Send>> {
+        self.inner.get_mut()
     }
 }
 
@@ -941,11 +1078,19 @@ impl ReadWithHash
     fn get_ref(&self) -> &HashingReader<Box<dyn Read + Send>> {
         self.inner.get_ref().get_ref()
     }
+
+    fn get_mut(&mut self) -> &mut HashingReader<Box<dyn Read + Send>> {
+        self.inner.get_mut().get_mut()
+    }
 }
 
 impl ReadWithHash for DecoderWithHash<GzDecoder<HashingReader<Box<dyn Read + Send>>>> {
     fn get_ref(&self) -> &HashingReader<Box<dyn Read + Send>> {
         self.inner.get_ref()
+    }
+
+    fn get_mut(&mut self) -> &mut HashingReader<Box<dyn Read + Send>> {
+        self.inner.get_mut()
     }
 }
 
@@ -999,6 +1144,13 @@ mod tests {
         assert!(lock_install(&path).is_err());
         drop(first);
         lock_install(&path).expect("update lock released after closing first descriptor");
+    }
+
+    #[test]
+    fn resident_recovery_only_accepts_managed_reinstalls_on_emmc() {
+        assert!(validate_resident_install(TargetKind::Emmc, false).is_err());
+        assert!(validate_resident_install(TargetKind::Emmc, true).is_ok());
+        assert!(validate_resident_install(TargetKind::Sd, false).is_ok());
     }
 
     #[test]
@@ -1064,6 +1216,7 @@ mod tests {
                 decoder_memory_size: None,
                 bmap_url: None,
                 signature_url: None,
+                install_profile: None,
             },
             board_id: None,
             target: InstallTarget {
@@ -1124,6 +1277,7 @@ mod tests {
                 decoder_memory_size: None,
                 bmap_url: None,
                 signature_url: None,
+                install_profile: None,
             },
             board_id: None,
             target: InstallTarget {
@@ -1342,6 +1496,7 @@ mod tests {
                 decoder_memory_size: None,
                 bmap_url: None,
                 signature_url: None,
+                install_profile: None,
             },
             board_id: None,
             target: InstallTarget {

@@ -183,7 +183,13 @@
   function chooseStorage(image) {
     heading('Choose storage');
     panel.append(element('p', 'Select where to install ' + image.name + '.'));
+    const targets = snapshot.storage.filter(storage => image.persistentEmmc
+      ? storage.kind === 'emmc' : !snapshot.residentEmmc || storage.kind !== 'emmc');
+    if (image.persistentEmmc && targets.length === 1) storageId = targets[0].id;
     if (snapshot.storageMessage) panel.append(element('p', snapshot.storageMessage, 'note'));
+    if (snapshot.residentEmmc && !image.persistentEmmc) {
+      panel.append(element('p', 'Choose a persistent eMMC image to reinstall the onboard OS and keep TOBI Recovery.', 'note'));
+    }
     const fieldset = element('fieldset', undefined, 'target-options');
     fieldset.append(element('legend', 'Available storage', 'sr-only'));
     const submit = button('Review installation', () => {
@@ -192,7 +198,7 @@
         page = 'review';
       });
     });
-    for (const storage of snapshot.storage) {
+    for (const storage of targets) {
       const option = element('label', undefined, 'target-option');
       const radio = element('input');
       radio.type = 'radio';
@@ -206,10 +212,10 @@
       option.append(radio, copy);
       fieldset.append(option);
     }
-    if (snapshot.storage.length) panel.append(fieldset);
+    if (targets.length) panel.append(fieldset);
     else if (!snapshot.storageMessage) panel.append(element('p', 'No eligible storage found.'));
-    submit.disabled = Boolean(pending) || !snapshot.storage.some(storage => storage.id === storageId);
-    if (!snapshot.storage.length) {
+    submit.disabled = Boolean(pending) || !targets.some(storage => storage.id === storageId);
+    if (!targets.length) {
       actions(button('Refresh storage', () => command('/refresh', {}, () => {})), button('Back to image', () => go('image'), 'text-link'));
     } else {
       actions(submit, button('Back to image', () => go('image'), 'text-link'));
@@ -222,6 +228,7 @@
     details([['Image', image.name], ['Version', image.version], ['Storage', storage.name],
       ['Capacity', size(storage.bytes)], ['Device', storage.path]]);
     panel.append(element('p', 'Installing this image replaces every partition and file on the selected storage.', 'notice erase-notice'));
+    if (image.persistentEmmc) panel.append(element('p', 'This also replaces eMMC recovery. A power loss during installation may require the installer SD card.', 'note'));
     const check = element('input');
     check.type = 'checkbox';
     check.required = true;

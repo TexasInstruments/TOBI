@@ -11,6 +11,7 @@ mod manifest;
 mod memory;
 mod network;
 mod network_log;
+mod persistent;
 mod portal;
 mod portal_install;
 mod portal_wifi;
@@ -1262,6 +1263,9 @@ fn serial_render_to(app: &App, out: &mut impl Write) -> anyhow::Result<()> {
         Screen::Confirm => {
             write!(out, "\r\nImage: {}\r\n", serial_selected_image_name(app))?;
             write!(out, "Target: {}\r\n", serial_selected_target_name(app))?;
+            if app.selected_image().is_some_and(|image| image.is_persistent_emmc()) {
+                write!(out, "All eMMC contents, including recovery, will be replaced. An interrupted write may require the installer SD.\r\n")?;
+            }
             write!(
                 out,
                 "\r\nType YES or press Enter to flash. Type B to go back.\r\n"

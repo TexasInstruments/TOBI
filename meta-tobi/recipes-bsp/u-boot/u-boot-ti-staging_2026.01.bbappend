@@ -14,6 +14,11 @@ SRC_URI:append:beagleplay-ti = " \
     file://recolor-ti-logo.py \
 "
 
+TOBI_PERSISTENT_EMMC ?= "0"
+TOBI_EMMC_MENU_PATCH = "${@' file://0007-ti-evm-persistent-emmc-menu.patch' if d.getVar('TOBI_PERSISTENT_EMMC') == '1' else ''}"
+SRC_URI:append:am62lxx-evm = "${TOBI_EMMC_MENU_PATCH}"
+SRC_URI:append:am64xx-evm = "${TOBI_EMMC_MENU_PATCH}"
+
 inherit python3native
 
 # Both K3 SPL stages must load TOBI's boot files from partition 1. Check the
@@ -28,6 +33,15 @@ do_configure:append() {
             done
             grep -q '^CONFIG_SYS_MMCSD_FS_BOOT_PARTITION=1$' "$config_file" || \
                 bbfatal "TOBI filesystem boot requires FAT partition 1 in $config_file"
+        fi
+        if [ "${TOBI_PERSISTENT_EMMC}" = "1" ] && \
+           grep -Eq '^CONFIG_TARGET_(AM62L3_EVM|AM642_A53_EVM)=y$' "$config_file"; then
+            for option in CMD_TOBI_EMMC_MENU CMD_BOOTMENU CMD_BOOTM FIT HUSH_PARSER CMD_MMC CMD_FAT CMD_BOOTFLOW_FULL; do
+                grep -q "^CONFIG_$option=y$" "$config_file" || \
+                    bbfatal "Persistent eMMC firmware requires CONFIG_$option=y in $config_file"
+            done
+            grep -q '^CONFIG_BOOTCOMMAND="tobi_emmc_menu"$' "$config_file" || \
+                bbfatal "Persistent eMMC firmware must start the TOBI menu in $config_file"
         fi
     done
 }

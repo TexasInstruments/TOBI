@@ -1,0 +1,227 @@
+From: TOBI Maintainers <tobi@example.invalid>
+Subject: [PATCH] ti: add a resident eMMC OS and recovery menu for AM62L/AM64 EVM
+
+Add a menu to U-Boot proper for the managed eMMC image. Native TI boot
+continues through the eMMC distribution's environment, followed by a
+standard bootflow scan restricted to eMMC. The recovery choice loads its
+own, board-matched FIT into a disjoint 64 MiB staging window.
+AM62L uses the standard size-optimized SPL memset to stay within its
+0x4f800-byte budget on the SDK Jailhouse fork. Only the experimental
+recipe applies this patch.
+
+Upstream-Status: Inappropriate [TOBI experimental image policy]
+
+diff --git a/board/ti/am62lx/am62lx.env b/board/ti/am62lx/am62lx.env
+index a8aaf22..d79f43f 100644
+--- a/board/ti/am62lx/am62lx.env
++++ b/board/ti/am62lx/am62lx.env
+@@ -42,3 +42,9 @@ fdtoverlay_addr_r=0x84f80000
+ kernel_addr_r=0x82400000
+ ramdisk_addr_r=0x84000000
+ rdaddr=0x84000000
++
++/* Compiled only in the opt-in TOBI persistent eMMC firmware build. */
++#ifdef CONFIG_ARM64
++tobi_emmc_profile=persistent-emmc-v1-tmds62levm
++tobi_emmc_fit=0x90000000#conf-tmds62levm
++#endif
+diff --git a/board/ti/am64x/am64x.env b/board/ti/am64x/am64x.env
+index 170acc7..4b39e14 100644
+--- a/board/ti/am64x/am64x.env
++++ b/board/ti/am64x/am64x.env
+@@ -50,3 +50,9 @@ usbboot=setenv boot usb;
+ storage_interface=mmc
+ fw_dev_part=1:2
+ #endif
++
++/* Compiled only in the opt-in TOBI persistent eMMC firmware build. */
++#ifdef CONFIG_ARM64
++tobi_emmc_profile=persistent-emmc-v1-tmds64evm
++tobi_emmc_fit=0x90000000#conf-tmds64evm
++#endif
+diff --git a/cmd/Kconfig b/cmd/Kconfig
+index 5c611fb..c7c8f7c 100644
+--- a/cmd/Kconfig
++++ b/cmd/Kconfig
+@@ -486,4 +486,12 @@ config CMD_BOOTEFI_HELLO
+ source "lib/efi_selftest/Kconfig"
+ endif
+-
++
++config CMD_TOBI_EMMC_MENU
++	bool "TOBI installed OS and recovery menu"
++	depends on TARGET_AM62L3_EVM || TARGET_AM642_A53_EVM
++	select CMD_BOOTMENU
++	help
++	  Offer the installed OS and a board-matched TOBI FIT on eMMC. Build
++	  this only into managed eMMC firmware, leaving the installer SD alone.
++
+ config CMD_BOOTMENU
+diff --git a/cmd/Makefile b/cmd/Makefile
+index 2547990..74bf4ae 100644
+--- a/cmd/Makefile
++++ b/cmd/Makefile
+@@ -22,6 +22,7 @@ obj-$(CONFIG_CMD_ARMFLASH) += armflash.o
+ obj-$(CONFIG_BLK) += blk_common.o
+ obj-$(CONFIG_CMD_BOOTDEV) += bootdev.o
+ obj-$(CONFIG_CMD_BOOTFLOW) += bootflow.o
++obj-$(CONFIG_CMD_TOBI_EMMC_MENU) += tobi_emmc_menu.o
+ obj-$(CONFIG_CMD_BOOTMETH) += bootmeth.o
+ obj-$(CONFIG_CMD_BOOTSTD) += bootstd.o
+ obj-$(CONFIG_CMD_SOURCE) += source.o
+diff --git a/cmd/tobi_emmc_menu.c b/cmd/tobi_emmc_menu.c
+new file mode 100644
+index 0000000..ef672eb
+--- /dev/null
++++ b/cmd/tobi_emmc_menu.c
+@@ -0,0 +1,123 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/* Boot both the installed OS and TOBI Recovery from the eMMC user area. */
++#include <command.h>
++#include <env.h>
++#include <env_internal.h>
++#include <fs.h>
++#include <linux/string.h>
++#include <malloc.h>
++#include <mmc.h>
++#include <search.h>
++#include <stdio.h>
++
++#define FIT_PATH	"/tobi/recovery.itb"
++#define FIT_ADDR	0x90000000UL
++#define FIT_MAX_SIZE	0x04000000UL
++
++static struct mmc *select_emmc(void)
++{
++	struct mmc *mmc;
++
++	if (run_command("mmc dev 0 0 && mmc rescan", 0))
++		return NULL;
++	mmc = find_mmc_device(0);
++	return mmc && !IS_SD(mmc) ? mmc : NULL;
++}
++
++static void boot_installed_os(void)
++{
++	env_set("boot", "mmc");
++	env_set("mmcdev", "0");
++	env_set("bootpart", "0:2");
++	env_set("boot_targets", "mmc0");
++	if (IS_ENABLED(CONFIG_TI_ICSSG_PRUETH))
++		env_set("fw_dev_part", "0:2");
++
++	/* envboot imports the distro uEnv and already calls bootcmd_ti_mmc. */
++	run_command("run envboot", 0);
++	run_command("bootflow scan -lbG mmc0", 0);
++}
++
++static void boot_recovery(const struct mmc *mmc)
++{
++	const char *uart = IS_ENABLED(CONFIG_TARGET_AM62L3_EVM) ? "ttyS0" : "ttyS2";
++	loff_t size, actual;
++	char args[256], fit[64];
++
++	if (env_get_default_into("tobi_emmc_fit", fit, sizeof(fit)) < 0)
++		return;
++
++	if (fs_set_blk_dev("mmc", "0:1", FS_TYPE_FAT) ||
++	    fs_size(FIT_PATH, &size) || size <= 0 || size > FIT_MAX_SIZE) {
++		printf("Missing or oversized eMMC recovery FIT at %s\n", FIT_PATH);
++		return;
++	}
++	/* fs_size() closes its filesystem. Reopen it and bound the read. */
++	if (fs_set_blk_dev("mmc", "0:1", FS_TYPE_FAT) ||
++	    fs_read(FIT_PATH, FIT_ADDR, 0, size, &actual) || actual != size) {
++		puts("Could not read the complete eMMC recovery FIT\n");
++		return;
++	}
++	snprintf(args, sizeof(args),
++		 "console=%s,115200n8 console=tty0 vt.global_cursor_default=1 "
++		 "quiet loglevel=1 tobi.ttys=/dev/tty0,/dev/%s tobi.resident=1 "
++		 "tobi.boot_cid=%08x:%08x:%08x:%08x",
++		 uart, uart, mmc->cid[0], mmc->cid[1], mmc->cid[2], mmc->cid[3]);
++	if (env_set("bootargs", args) || env_set("verify", "yes"))
++		return;
++	run_commandf("bootm %s", fit);
++}
++
++static int do_tobi_emmc_menu(struct cmd_tbl *cmdtp, int flag, int argc,
++			     char *const argv[])
++{
++	const char *menu = "bootmenu 5";
++	env_t *saved = malloc(sizeof(*saved));
++	int result = CMD_RET_FAILURE;
++
++	/* Preserve the firmware's board detection and interruptible boot defaults.
++	 * A failed distro boot can have imported uEnv and changed FIT relocation,
++	 * root, firmware or boot arguments before returning to the dispatcher.
++	 */
++	if (!saved || env_export(saved))
++		goto out;
++
++	for (;;) {
++		const char *choice;
++		struct mmc *mmc;
++		bool recovery;
++
++		env_set("bootmenu_0", "Boot installed OS (eMMC)=setenv tobi_choice os");
++		env_set("bootmenu_1", "TOBI Recovery (eMMC)=setenv tobi_choice recovery");
++		env_set("bootmenu_default", "0");
++		env_set("tobi_choice", NULL);
++		run_command(menu, 0);
++		choice = env_get("tobi_choice");
++		if (!choice) {
++			result = CMD_RET_SUCCESS; /* User exited to the console. */
++			break;
++		}
++
++		recovery = !strcmp(choice, "recovery");
++
++		mmc = select_emmc();
++		if (!mmc)
++			puts("eMMC user area is unavailable\n");
++		else if (recovery)
++			boot_recovery(mmc);
++		else
++			boot_installed_os();
++
++		puts("Boot did not complete. Returning to menu.\n");
++		run_command("sleep 2", 0);
++		if (env_import((const char *)saved, 1, H_FORCE))
++			break;
++		menu = "bootmenu -1";
++	}
++out:
++	free(saved);
++	return result;
++}
++
++U_BOOT_CMD(tobi_emmc_menu, 1, 0, do_tobi_emmc_menu,
++	   "boot the installed OS or TOBI Recovery from eMMC", "");
+diff --git a/configs/am62lx_evm_defconfig b/configs/am62lx_evm_defconfig
+index 698256b..f30ee25 100644
+--- a/configs/am62lx_evm_defconfig
++++ b/configs/am62lx_evm_defconfig
+@@ -1,4 +1,9 @@
+ CONFIG_ARM=y
++CONFIG_SPL_TINY_MEMSET=y
++CONFIG_BOOTDELAY=0
++CONFIG_USE_BOOTCOMMAND=y
++CONFIG_BOOTCOMMAND="tobi_emmc_menu"
++CONFIG_CMD_TOBI_EMMC_MENU=y
+ CONFIG_ARCH_K3=y
+ CONFIG_TEXT_BASE=0x84000000
+ CONFIG_SYS_MALLOC_F_LEN=0x8000
+diff --git a/configs/am64x_evm_a53_defconfig b/configs/am64x_evm_a53_defconfig
+index 0268155..3acc73a 100644
+--- a/configs/am64x_evm_a53_defconfig
++++ b/configs/am64x_evm_a53_defconfig
+@@ -1,4 +1,8 @@
+ CONFIG_ARM=y
++CONFIG_BOOTDELAY=0
++CONFIG_USE_BOOTCOMMAND=y
++CONFIG_BOOTCOMMAND="tobi_emmc_menu"
++CONFIG_CMD_TOBI_EMMC_MENU=y
+ CONFIG_SKIP_LOWLEVEL_INIT=y
+ CONFIG_ARCH_K3=y
+ CONFIG_SYS_MALLOC_F_LEN=0x8000

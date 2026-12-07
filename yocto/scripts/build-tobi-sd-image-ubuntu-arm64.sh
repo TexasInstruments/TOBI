@@ -12,7 +12,17 @@ MACHINE="${MACHINE:-am62pxx-evm}"
 BITBAKE_TARGET="${BITBAKE_TARGET:-tobi-sd-image}"
 SDK_CONFIG="${SDK_CONFIG:-processor-sdk-master-12.00.00.07.04-config.txt}"
 
-if [[ ! -x "$OUT_DIR/tobi" ]]; then
+persistent_args=(-e ARAGO_RT_ENABLE -e TI_EXTRAS -e "TOBI_PERSISTENT_EMMC=${TOBI_PERSISTENT_EMMC:-0}")
+if [[ -n "${TOBI_PERSISTENT_FIT:-}" ]]; then
+  if [[ ! -f "$TOBI_PERSISTENT_FIT" ]]; then
+    echo "Missing recovery FIT: $TOBI_PERSISTENT_FIT" >&2
+    exit 1
+  fi
+  persistent_args+=(-v "$(cd "$(dirname "$TOBI_PERSISTENT_FIT")" && pwd)/$(basename "$TOBI_PERSISTENT_FIT"):/input/recovery.itb:ro"
+    -e TOBI_PERSISTENT_FIT=/input/recovery.itb -e "TOBI_PERSISTENT_FIT_SHA256=${TOBI_PERSISTENT_FIT_SHA256:-}")
+fi
+
+if [[ ! -x "$OUT_DIR/tobi" && "${TOBI_PERSISTENT_EMMC:-0}" != "1" ]]; then
   echo "Missing $OUT_DIR/tobi; run yocto/scripts/build-tobi-ubuntu-arm64.sh first." >&2
   exit 1
 fi
@@ -51,11 +61,14 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -e HOME=/yocto/home \
   -e MACHINE="$MACHINE" \
+  "${persistent_args[@]}" \
+  -e TOBI_EXPORT_DIR=/workspace/out/yocto \
   -e BITBAKE_TARGET="$BITBAKE_TARGET" \
   -e SDK_CONFIG="$SDK_CONFIG" \
   -e TISDK_DIR=/yocto/tisdk \
   -e DL_DIR=/yocto/downloads \
   -e SSTATE_DIR=/yocto/sstate-cache \
+  -e TOBI_DEFAULT_MANIFEST_URL \
   -e TOBI_PREBUILT=/workspace/out/aarch64-linux/tobi \
   -e FORCE_TOBI_PREBUILT_REBUILD="${FORCE_TOBI_PREBUILT_REBUILD:-1}" \
   -v "$REPO_ROOT:/workspace" \
@@ -71,8 +84,4 @@ docker run --rm \
     git config --global user.email "tobi-builder@example.invalid"
     git config --global user.name "TOBI Builder"
     ./yocto/scripts/bootstrap-tobi-yocto.sh "$BITBAKE_TARGET"
-    find "$TISDK_DIR/build" -path "*deploy*images*" \
-      \( -name "tobi-sd-image*.wic.xz" -o -name "tobi-sd-image*.wic.bmap" \
-         -o -name "tobi-initramfs*.cpio.xz" \) \
-      -exec cp -f {} /workspace/out/yocto/ \;
   '

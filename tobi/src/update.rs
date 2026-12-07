@@ -117,6 +117,7 @@ mod tests {
             decoder_memory_size: Some(8_454_776),
             bmap_url: None,
             signature_url: None,
+            install_profile: None,
         }
     }
 

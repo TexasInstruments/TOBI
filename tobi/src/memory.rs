@@ -159,6 +159,7 @@ mod tests {
             decoder_memory_size: None,
             bmap_url: None,
             signature_url: None,
+            install_profile: None,
         };
 
         let check = check_image_memory(&image);
@@ -186,6 +187,7 @@ mod tests {
             decoder_memory_size: Some(8 * MIB),
             bmap_url: None,
             signature_url: None,
+            install_profile: None,
         };
 
         let check = check_image_memory(&image);

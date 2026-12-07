@@ -215,6 +215,40 @@ inherit tobi-recovery
 
 This only populates `IMAGE_BOOT_FILES`; ensure the WKS boot partition has room for the added kernel and initramfs. Do not enable it globally on secure production images until the recovery signing, rollback, and update policy is defined.
 
+## Experimental persistent eMMC builds
+
+TMDS62LEVM (`am62lxx-evm`) and TMDS64EVM (`am64xx-evm`) have opt-in build paths for the eMMC user-area filesystem boot mode. Start by building the installer from this branch so the recovery runtime understands resident media. Run the following from the repository root on Apple silicon.
+
+```sh
+./yocto/scripts/build-tobi-ubuntu-arm64.sh
+export MACHINE=am62lxx-evm
+./yocto/scripts/build-tobi-sd-image-ubuntu-arm64.sh
+BITBAKE_TARGET=tobi-recovery-fit ./yocto/scripts/build-tobi-sd-image-ubuntu-arm64.sh
+```
+
+Set and export `TOBI_DEFAULT_MANIFEST_URL` before building both the provisioning SD and recovery FIT to embed the publisher’s persistent catalog in each initramfs. The kernel parameter `tobi.manifest` and runtime `TOBI_MANIFEST_URL` take precedence, in that order. With no build-time setting TOBI uses its existing public catalog.
+
+The FIT builder checks the AArch64 executable in the XZ-compressed newc initramfs and its `/etc/tobi/resident-abi` stamp for resident installer support. A successful build sets `tobi,resident-abi = "persistent-emmc-v1"` on the board configuration. Older TOBI initramfs archives fail this check.
+
+The first SD image is the removable provisioning environment. The second command that invokes BitBake produces the independent recovery FIT and checksum in `out/yocto/`. Choose `MACHINE=am64xx-evm` for the TMDS64EVM payload. Use the `ubuntu-x86_64` scripts on an x86_64 builder. A previously configured native TOBI BSP build can run `bitbake tobi-recovery-fit` directly.
+
+Build the persistent TI OS image using the SDK build configuration for that OS release. The following example imports the pinned AM62L FIT from the preceding build. A separate SDK volume keeps published firmware and images distinct from the provisioning SD build.
+
+```sh
+export TOBI_PERSISTENT_FIT="$PWD/out/yocto/tobi-recovery-tmds62levm-2026.12.3.itb"
+export TOBI_PERSISTENT_FIT_SHA256="$(cut -d' ' -f1 "$TOBI_PERSISTENT_FIT.sha256")"
+TOBI_PERSISTENT_EMMC=1 BITBAKE_TARGET=tisdk-default-image \
+  SDK_CONFIG=processor-sdk-wrynose-12.01.00.05.03-config.txt \
+  TISDK_VOLUME=tobi-sdk-persistent-am62l \
+  ./yocto/scripts/build-tobi-sd-image-ubuntu-arm64.sh
+```
+
+For TMDS64EVM, select its machine, FIT filename and SDK volume. The wrapper uses `SDK_CONFIG` on initial setup of a new SDK volume. For Jailhouse on AM62L, set `BITBAKE_TARGET=tisdk-jailhouse-image` and `TI_EXTRAS=tie-jailhouse`. For PREEMPT_RT, set `ARAGO_RT_ENABLE=1` for the OS build and use the same pinned TOBI FIT. The consumer class validates the board, checksum, resident marker and the actual U-Boot on FAT partition 1 before image compression. WIC rejects a boot filesystem too small for the payload. Choose `BITBAKE_TARGET=u-boot-ti-staging` to export just the managed U-Boot for a qualified prebuilt image. The Docker wrappers export `out/yocto/u-boot-<machine>-persistent-emmc.img` and, for an OS build, the `*-tobi-emmc-*.wic.xz` image.
+
+For an existing native TI SDK build, add `meta-tobi` to `bblayers.conf`, set `TOBI_PERSISTENT_FIT` and `TOBI_PERSISTENT_FIT_SHA256` in its `local.conf`, then run `bitbake -R /absolute/path/to/TOBI/yocto/config/persistent-emmc.conf tisdk-default-image`. The firmware build can also reuse a matching released first-stage boot chain. [Firmware build and checks](README-emmc-firmware.md)
+
+Another OS recipe can opt in with `inherit tobi-persistent-emmc` and the same eMMC firmware configuration. Use the SDK's matching, board-qualified first stages and security configuration. The supplied experimental FIT contains SHA-256 hashes. Devices enforcing authenticated boot also require an owner-authorized firmware and signed recovery configuration.
+
 ## eMMC Install And Hardware Validation
 
 TOBI's default eMMC install writes the full disk image to the user data area. The post-install patch selects eMMC in supported OS boot configurations. For a TOBI recovery image, it keeps `/recovery/Image`, `/recovery/uInitrd`, the board DTBs, and the TOBI kernel arguments intact instead of replacing them with a normal OS boot configuration.

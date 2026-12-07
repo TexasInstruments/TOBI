@@ -1,0 +1,32 @@
+name: Experimental eMMC recovery
+
+on:
+  push:
+    branches: [Experimental]
+  pull_request:
+    paths:
+      - "tobi/**"
+      - "tools/**"
+      - "meta-tobi/**"
+      - "yocto/**"
+      - "prototypes/web-onboarding/live-installer.js"
+      - ".github/workflows/persistent-emmc.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install image inspection tools
+        run: sudo apt-get update && sudo apt-get install -y device-tree-compiler e2fsprogs mtools zstd
+      - name: Test installer
+        run: cargo test --locked --manifest-path tobi/Cargo.toml
+      - name: Test menu and image tooling
+        run: |
+          tools/test-persistent-menu.sh
+          python3 -m unittest discover -s tools -p 'test_*.py'
+          sh -n meta-tobi/recipes-core/initrdscripts/files/mount-image-source
+          node --check prototypes/web-onboarding/live-installer.js

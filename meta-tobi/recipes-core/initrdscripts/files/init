@@ -377,6 +377,9 @@ export TOBI_TTYS
 export TERM="${TERM:-linux}"
 
 TOBI_DEFAULT_MANIFEST_URL="https://raw.githubusercontent.com/TexasInstruments/TOBI/master/catalog.json"
+if [ -s /etc/tobi/manifest-url ]; then
+    IFS= read -r TOBI_DEFAULT_MANIFEST_URL < /etc/tobi/manifest-url
+fi
 TOBI_MANIFEST_SOURCE="$(cmdline_value tobi.manifest || true)"
 TOBI_MANIFEST_SOURCE="${TOBI_MANIFEST_SOURCE:-${TOBI_MANIFEST_URL:-$TOBI_DEFAULT_MANIFEST_URL}}"
 TOBI_EXTRA_ARGS="$(tobi_extra_args_from_cmdline)"

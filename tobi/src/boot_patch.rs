@@ -141,13 +141,11 @@ pub fn target_needs_boot_patch(target: &InstallTarget) -> bool {
     target.kind == TargetKind::Emmc
 }
 
-pub fn patch_installed_boot_media(target: &InstallTarget) -> BootPatchReport {
-    patch_installed_boot_media_with_boot_partition(target, EmmcBootPartition::UserArea)
-}
-
-pub fn patch_installed_boot_media_with_boot_partition(
+pub fn patch_installed_boot_media(
     target: &InstallTarget,
     boot_partition: EmmcBootPartition,
+    board_id: Option<&str>,
+    persistent_required: bool,
 ) -> BootPatchReport {
     if !target_needs_boot_patch(target) {
         return BootPatchReport::skipped(
@@ -161,12 +159,12 @@ pub fn patch_installed_boot_media_with_boot_partition(
 
     #[cfg(target_os = "linux")]
     {
-        patch_installed_boot_media_linux(target, boot_partition)
+        patch_installed_boot_media_linux(target, boot_partition, board_id, persistent_required)
     }
 
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = boot_partition;
+        let _ = (boot_partition, board_id, persistent_required);
         BootPatchReport::warning(
             "post-flash boot patching is only available on Linux",
             vec![format!("Target: {}", target.path.display())],
@@ -178,8 +176,12 @@ pub fn patch_installed_boot_media_with_boot_partition(
 fn patch_installed_boot_media_linux(
     target: &InstallTarget,
     boot_partition: EmmcBootPartition,
+    board_id: Option<&str>,
+    persistent_required: bool,
 ) -> BootPatchReport {
-    let Some(partition) = boot_partition_path(target) else {
+    // The reviewed partition list describes the old disk. The firmware reads the
+    // first partition of the newly written disk, independent of previous labels.
+    let Some(partition) = first_partition_path(&target.path) else {
         return BootPatchReport::warning(
             "could not determine the installed boot partition",
             vec![format!("Target: {}", target.path.display())],
@@ -208,7 +210,7 @@ fn patch_installed_boot_media_linux(
         );
     }
 
-    let mounted = match MountedBootPartition::mount(&partition, &mount_dir) {
+    let mounted = match MountedBootPartition::mount(&partition, &mount_dir, persistent_required) {
         Ok(mounted) => mounted,
         Err(error) => {
             let _ = fs::remove_dir(&mount_dir);
@@ -222,24 +224,23 @@ fn patch_installed_boot_media_linux(
         }
     };
 
-    let recovery_layout =
-        detect_boot_patch_style(&mount_dir, "") == Some(BootPatchStyle::TobiRecovery);
-    let mut report = if boot_partition == EmmcBootPartition::Boot0 && !recovery_layout {
+    let mut report = prepare_installed_boot_files(
+        &mount_dir,
+        &partition,
+        &target.path,
+        boot_partition,
+        board_id,
+        persistent_required,
+    )
+    .unwrap_or_else(|error| {
         BootPatchReport::warning(
-            "eMMC boot0 bootstrap requires a recognized TOBI recovery image",
-            vec!["The installed image was written, but its SPL was not automatically prepared for eMMC boot.".to_string()],
+            "could not prepare the installed boot files",
+            vec![
+                format!("Partition: {}", partition.display()),
+                format!("Details: {error:#}"),
+            ],
         )
-    } else {
-        patch_mounted_boot_partition(&mount_dir, &partition, &target.path).unwrap_or_else(|error| {
-            BootPatchReport::warning(
-                "could not update installed boot files",
-                vec![
-                    format!("Partition: {}", partition.display()),
-                    format!("Details: {error:#}"),
-                ],
-            )
-        })
-    };
+    });
 
     if boot_partition == EmmcBootPartition::Boot0
         && matches!(
@@ -281,6 +282,41 @@ fn patch_installed_boot_media_linux(
             BootPatchReport::warning("boot partition may still be mounted", details)
         }
     }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn prepare_installed_boot_files(
+    boot_dir: &Path,
+    partition: &Path,
+    target: &Path,
+    boot_partition: EmmcBootPartition,
+    board_id: Option<&str>,
+    persistent_required: bool,
+) -> anyhow::Result<BootPatchReport> {
+    // Check explicit ownership before legacy heuristics, which rewrite uEnv or
+    // can authorize Boot0 programming for standalone TOBI images.
+    if crate::persistent::verify_installed_volume(boot_dir, board_id, persistent_required)? {
+        anyhow::ensure!(
+            boot_partition == EmmcBootPartition::UserArea,
+            "persistent images require eMMC user-area filesystem boot"
+        );
+        return Ok(BootPatchReport::already_configured(
+            "verified persistent OS and TOBI recovery on eMMC",
+            vec![format!(
+                "Read back the board-specific recovery FIT on {}.",
+                partition.display()
+            )],
+        ));
+    }
+    if boot_partition == EmmcBootPartition::Boot0
+        && detect_boot_patch_style(boot_dir, "") != Some(BootPatchStyle::TobiRecovery)
+    {
+        return Ok(BootPatchReport::warning(
+            "eMMC boot0 bootstrap requires a recognized TOBI recovery image",
+            vec!["The installed image was written, but its SPL was not automatically prepared for eMMC boot.".into()],
+        ));
+    }
+    patch_mounted_boot_partition(boot_dir, partition, target)
 }
 
 fn patch_mounted_boot_partition(
@@ -974,19 +1010,6 @@ fn path_exists_any(base: &Path, names: &[&str]) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn boot_partition_path(target: &InstallTarget) -> Option<PathBuf> {
-    if let Some(partition) = target
-        .partitions
-        .iter()
-        .find(|partition| partition.name.eq_ignore_ascii_case("boot"))
-    {
-        return Some(partition.path.clone());
-    }
-
-    first_partition_path(&target.path)
-}
-
-#[cfg(target_os = "linux")]
 fn first_partition_path(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_str()?;
     let suffix =
@@ -1062,13 +1085,21 @@ struct MountedBootPartition {
 
 #[cfg(target_os = "linux")]
 impl MountedBootPartition {
-    fn mount(partition: &Path, mount_dir: &Path) -> anyhow::Result<Self> {
+    fn mount(
+        partition: &Path,
+        mount_dir: &Path,
+        persistent_required: bool,
+    ) -> anyhow::Result<Self> {
         let vfat_result = run_mount_command(
             std::process::Command::new("mount")
                 .arg("-t")
                 .arg("vfat")
                 .arg("-o")
-                .arg("rw")
+                .arg(if persistent_required {
+                    "ro,nodev,nosuid,noexec"
+                } else {
+                    "rw,nodev,nosuid,noexec"
+                })
                 .arg(partition)
                 .arg(mount_dir),
         );
@@ -1079,10 +1110,15 @@ impl MountedBootPartition {
             });
         }
 
+        if persistent_required {
+            return Err(vfat_result.expect_err("vfat mount failed"))
+                .context("persistent eMMC firmware requires a FAT first partition");
+        }
+
         let generic_result = run_mount_command(
             std::process::Command::new("mount")
                 .arg("-o")
-                .arg("rw")
+                .arg("rw,nodev,nosuid,noexec")
                 .arg(partition)
                 .arg(mount_dir),
         );
@@ -1156,6 +1192,46 @@ mod tests {
         "uenvcmd=setexpr fdtfile sub ti/ti ti; run bootcmd_ti_mmc\n\n",
         "optargs=vt.global_cursor_default=1 console=ttyS2,115200n8 console=tty0 quiet loglevel=1 tobi.ttys=/dev/tty0,/dev/ttyS2\n",
     );
+
+    #[test]
+    fn incomplete_managed_image_never_rewrites_vendor_boot_files() {
+        let dir = test_recovery_boot_partition();
+        let root = dir.path();
+        let uenv = root.join("uEnv.txt");
+        fs::write(&uenv, "bootpart=1:2\n").unwrap();
+        let extlinux = root.join("extlinux");
+        fs::create_dir(&extlinux).unwrap();
+        let menu = extlinux.join("extlinux.conf");
+        fs::write(&menu, "DEFAULT linux\nLABEL linux\n").unwrap();
+        let partition = Path::new("/dev/mmcblk0p1");
+        let disk = Path::new("/dev/mmcblk0");
+        // The catalog requires the managed FIT. /recovery/* alone cannot authorize
+        // either a recovery-only uEnv rewrite or a hardware Boot0 transition.
+        for boot in [EmmcBootPartition::UserArea, EmmcBootPartition::Boot0] {
+            assert!(
+                prepare_installed_boot_files(root, partition, disk, boot, Some("tmds62levm"), true)
+                    .is_err()
+            );
+        }
+        fs::create_dir(root.join("tobi")).unwrap();
+        fs::write(root.join("tobi/persistent.env"), "format=2\n").unwrap();
+        assert!(
+            prepare_installed_boot_files(
+                root,
+                partition,
+                disk,
+                EmmcBootPartition::UserArea,
+                Some("tmds62levm"),
+                false
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(uenv).unwrap(), "bootpart=1:2\n");
+        assert_eq!(
+            fs::read_to_string(menu).unwrap(),
+            "DEFAULT linux\nLABEL linux\n"
+        );
+    }
 
     #[test]
     fn tobi_recovery_patch_preserves_real_boot_configuration_and_custom_arguments() {
@@ -1567,7 +1643,7 @@ mod tests {
             warning: None,
         };
 
-        let report = patch_installed_boot_media(&target);
+        let report = patch_installed_boot_media(&target, EmmcBootPartition::UserArea, None, false);
 
         assert_eq!(report.status, BootPatchStatus::Skipped);
     }

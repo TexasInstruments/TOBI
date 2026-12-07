@@ -15,6 +15,7 @@ PACKAGE_INSTALL = "\
     busybox \
     ca-certificates \
     dnsmasq \
+    dtc \
     dosfstools \
     e2fsprogs \
     hostapd \

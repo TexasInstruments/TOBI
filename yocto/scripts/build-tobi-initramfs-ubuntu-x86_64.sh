@@ -47,6 +47,7 @@ docker run --rm \
   -e TISDK_DIR=/yocto/tisdk \
   -e DL_DIR=/yocto/downloads \
   -e SSTATE_DIR=/yocto/sstate-cache \
+  -e TOBI_DEFAULT_MANIFEST_URL \
   -e TOBI_PREBUILT=/workspace/out/aarch64-linux/tobi \
   -e FORCE_TOBI_PREBUILT_REBUILD="${FORCE_TOBI_PREBUILT_REBUILD:-1}" \
   -v "$REPO_ROOT:/workspace" \

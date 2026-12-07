@@ -1,0 +1,30 @@
+#!/bin/sh
+# Called under the same process lock as the writer. Only the labeled library
+# on a USB device or SD card is eligible, including the provisioning SD.
+set -eu
+for partition in /sys/class/block/*/partition; do
+    [ -f "$partition" ] || continue
+    entry=${partition%/partition}
+    physical=$(readlink -f "$entry") || continue
+    parent=${physical%/*}
+    case "$parent" in
+        */usb[0-9]*/*) ;;
+        */mmc_host/*)
+            [ "$(cat "$parent/device/type" 2>/dev/null)" = SD ] || continue ;;
+        *) continue ;;
+    esac
+    name=${entry##*/}
+    dev=/dev/$name
+    dir=/run/media/tobi-$name
+    seq=$(cat "$parent/diskseq" 2>/dev/null || true)
+    state=/run/tobi-image-$name.diskseq
+    if mountpoint -q "$dir"; then
+        [ -n "$seq" ] && [ "$seq" != "$(cat "$state" 2>/dev/null)" ] || continue
+        umount "$dir" || continue
+    fi
+    [ "$(blkid -p -s TYPE -o value "$dev" 2>/dev/null)" = vfat ] || continue
+    [ "$(blkid -p -s LABEL -o value "$dev" 2>/dev/null)" = TOBI_IMAGES ] || continue
+    mkdir -p "$dir"
+    mount -t vfat -o ro,nodev,nosuid,noexec "$dev" "$dir"
+    printf '%s\n' "$seq" > "$state"
+done

@@ -22,6 +22,21 @@ TOBI supports these starter kits and EVMs:
 
 The catalog also includes Armbian community downloads for supported boards that have matching Armbian board pages as a separate Community section.
 
+## Experimental eMMC recovery
+
+On the `Experimental` branch, TMDS62LEVM and TMDS64EVM can keep the installed OS and TOBI Recovery together on onboard eMMC. U-Boot starts the OS after five seconds. Select **TOBI Recovery (eMMC)** on the debug UART to start the installer from RAM, including when the OS filesystem no longer boots.
+
+The standalone TOBI installer SD is about **37 MiB compressed** for either board. The independent recovery FIT occupies about **47 MiB** on eMMC. OS images are acquired separately.
+
+1. Write the board-specific standalone TOBI installer image to microSD and power on in SD boot mode.
+2. Select a persistent image from your publisher’s catalog, or attach a FAT32 USB volume labeled `TOBI_IMAGES` containing the managed image and descriptor. Select **Custom image from attached media** on the console or **Install from local media** on the web. Confirm the onboard eMMC target. This replaces its existing contents.
+3. After completion, power off and set the board to **MMCSD port 0, filesystem mode**. Remove the SD and power on. Leave those settings in place for daily use of both the distro and TOBI.
+4. To reinstall or switch distros, start TOBI from the eMMC boot menu. An optional combined provisioning SD or a FAT32 SD/USB volume labeled `TOBI_IMAGES` can supply image files. Keep each `.img.zst` and its `.img.zst.tobi.json` together. You can also use a catalog that publishes persistent entries.
+
+The experimental installer rewrites the full eMMC user area when switching OS images. Keep the provisioning SD available for power loss during a write or damage to the eMMC boot partition. A Linux kernel hang after U-Boot hands off requires a reset and manual recovery selection. These builds need physical qualification on each EVM.
+
+The build supports native TI Yocto WIC creation and a host composer for known TI SDK, TI Debian, Buildroot and Armbian layouts. Publishers can cap image size for smaller eMMC devices. The offline provisioner combines the installer SD and images for one board into a single card. [Design, board coverage and qualification](docs/persistent-recovery.md) · [Yocto build](yocto/README.md) · [Offline provisioner](tools/make-offline-provisioner.py)
+
 ## Install From A Release Image
 
 Download the image for your board from [TOBI 2026.12.3](https://github.com/TexasInstruments/TOBI/releases/tag/v2026.12.3). The release includes eleven board images named `TOBI-2026.12.3-<BOARD>.img.xz` and a `SHA256SUMS` file. Match the board label to the table above and verify the compressed image before writing it.

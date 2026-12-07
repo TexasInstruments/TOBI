@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 
 use crate::manifest::{ImageEntry, ImageFormat};
 
@@ -16,7 +16,13 @@ pub struct CustomImage {
     pub format: ImageFormat,
 }
 
-pub fn scan_custom_images() -> anyhow::Result<Vec<CustomImage>> {
+pub fn scan_custom_images(mode: crate::installer::RunMode) -> anyhow::Result<Vec<CustomImage>> {
+    #[cfg(target_os = "linux")]
+    if mode == crate::installer::RunMode::Live && std::env::var_os("TOBI_CUSTOM_IMAGE_ROOTS").is_none() {
+        crate::installer::mount_image_sources()?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = mode;
     let mut images = Vec::new();
     for root in scan_roots() {
         if root.is_dir() {
@@ -49,6 +55,7 @@ pub fn custom_placeholder() -> ImageEntry {
         decoder_memory_size: None,
         bmap_url: None,
         signature_url: None,
+        install_profile: None,
     }
 }
 
@@ -57,9 +64,25 @@ pub fn is_custom_placeholder(image: &ImageEntry) -> bool {
 }
 
 impl CustomImage {
-    pub fn into_image_entry(self) -> ImageEntry {
+    pub fn into_image_entry(self) -> anyhow::Result<ImageEntry> {
+        let sidecar = self.path.with_added_extension("tobi.json");
+        let url = format!("file://{}", self.path.display());
+        match fs::symlink_metadata(&sidecar) {
+            Ok(meta) => {
+                ensure!(meta.is_file() && meta.len() <= 64 * 1024, "Invalid persistent image descriptor.");
+                let mut entry: ImageEntry = serde_json::from_slice(&fs::read(&sidecar)?)
+                    .with_context(|| format!("Invalid descriptor {}", sidecar.display()))?;
+                ensure!(entry.is_persistent_emmc() && entry.format == self.format
+                    && entry.image_download_size == self.size_bytes,
+                    "The local image does not match its persistent eMMC descriptor.");
+                entry.url = url;
+                return Ok(entry);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).context("Cannot check local image descriptor"),
+        }
         let size_bytes = self.size_bytes;
-        ImageEntry {
+        Ok(ImageEntry {
             id: format!("custom-{}", sanitize_id(&self.name)),
             name: self.name,
             description: format!("Custom local image selected from {}.", self.path.display()),
@@ -69,7 +92,7 @@ impl CustomImage {
             version: "local".to_string(),
             release_date: "local".to_string(),
             channel: "custom".to_string(),
-            url: format!("file://{}", self.path.display()),
+            url,
             format: self.format,
             image_download_sha256: None,
             extract_sha256: None,
@@ -78,7 +101,8 @@ impl CustomImage {
             decoder_memory_size: None,
             bmap_url: None,
             signature_url: None,
-        }
+            install_profile: None,
+        })
     }
 }
 
@@ -101,7 +125,10 @@ fn scan_roots() -> Vec<PathBuf> {
         roots.push(PathBuf::from("/run/media"));
         roots.push(PathBuf::from("/media"));
         roots.push(PathBuf::from("/mnt"));
-        roots.push(PathBuf::from("/var/run/media"));
+        let legacy = PathBuf::from("/var/run/media");
+        if legacy.canonicalize().ok() != Path::new("/run/media").canonicalize().ok() {
+            roots.push(legacy);
+        }
     }
     roots
 }
@@ -197,10 +224,32 @@ mod tests {
             size_bytes: Some(42),
             format: ImageFormat::WicXz,
         }
-        .into_image_entry();
+        .into_image_entry().unwrap();
 
         assert_eq!(image.name, "demo.wic.xz");
         assert_eq!(image.url, "file:///media/usb/demo.wic.xz");
         assert_eq!(image.image_download_size, Some(42));
+    }
+
+    #[test]
+    fn local_persistent_image_uses_the_selected_file_and_checks_its_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("evm.img.zst");
+        fs::write(&path, b"test").unwrap();
+        let image = CustomImage {
+            name: "evm.img.zst".into(), path: path.clone(),
+            size_bytes: Some(4), format: ImageFormat::ImgZst,
+        };
+        let mut descriptor = image.clone().into_image_entry().unwrap();
+        descriptor.install_profile = Some(crate::manifest::InstallProfile::PersistentEmmcV1);
+        descriptor.url = "https://example.invalid/remote.img.zst".into();
+        let sidecar = path.with_added_extension("tobi.json");
+        fs::write(&sidecar, serde_json::to_vec(&descriptor).unwrap()).unwrap();
+        let local = image.clone().into_image_entry().unwrap();
+        assert!(local.is_persistent_emmc());
+        assert_eq!(local.url, format!("file://{}", path.display()));
+        descriptor.image_download_size = Some(99);
+        fs::write(&sidecar, serde_json::to_vec(&descriptor).unwrap()).unwrap();
+        assert!(image.into_image_entry().is_err());
     }
 }

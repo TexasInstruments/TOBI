@@ -610,6 +610,9 @@ fn render_confirm(frame: &mut Frame, app: &App, area: Rect) {
         Line::from(""),
     ];
 
+    if app.selected_image().is_some_and(|image| image.is_persistent_emmc()) {
+        lines.push(Line::from("Replacing eMMC recovery. An interrupted write may require the installer SD."));
+    }
     if app.run_mode() == RunMode::Live {
         lines.push(Line::from(Span::styled(
             "LIVE MODE WILL OVERWRITE THE SELECTED TARGET.",

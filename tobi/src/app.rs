@@ -156,6 +156,7 @@ pub struct App {
     devices: Vec<InstallTarget>,
     custom_images: Vec<CustomImage>,
     run_mode: RunMode,
+    resident_emmc: Option<bool>,
     allow_write: bool,
     manifest_source: String,
     catalog_unavailable: bool,
@@ -224,6 +225,7 @@ impl App {
             devices,
             custom_images: Vec::new(),
             run_mode,
+            resident_emmc: crate::persistent::resident_boot(run_mode).ok(),
             allow_write,
             catalog_unavailable: warning.is_some() && manifest::is_remote_source(&manifest_source),
             manifest_source,
@@ -366,6 +368,9 @@ impl App {
     }
 
     pub fn boot_guide(&self) -> Option<&'static crate::boot_guide::BootGuide> {
+        if self.resident_emmc == Some(true) {
+            return None;
+        }
         if self.screen != Screen::Complete || self.selected_target()?.kind != TargetKind::Emmc {
             return None;
         }
@@ -819,11 +824,7 @@ impl App {
                     self.screen = Screen::CustomImageSelect;
                     self.status = "Choose a custom image from attached media.".to_string();
                 } else {
-                    self.active_image = Some(image);
-                    self.active_image_is_custom = false;
-                    self.active_image_is_update = false;
-                    self.screen = Screen::TargetSelect;
-                    self.status = "Choose target media.".to_string();
+                    self.choose_install_target(image, false);
                 }
             }
             Screen::CustomImageSelect => {
@@ -832,13 +833,23 @@ impl App {
                         "No custom images found. Attach media and press R to rescan.".to_string();
                     return;
                 };
-                self.active_image = Some(custom_image.into_image_entry());
-                self.active_image_is_custom = true;
-                self.active_image_is_update = false;
-                self.screen = Screen::TargetSelect;
-                self.status = "Choose target media.".to_string();
+                let image = match custom_image.into_image_entry() {
+                    Ok(image) => image,
+                    Err(error) => {
+                        self.warning = Some(error.to_string());
+                        return;
+                    }
+                };
+                self.choose_install_target(image, true);
             }
             Screen::TargetSelect => {
+                if let (Some(image), Some(target)) = (self.selected_image(), self.selected_target())
+                    && let Err(error) = crate::installer::validate_install_destination(
+                        self.run_mode, image, self.board.id.as_deref(), target)
+                {
+                    self.warning = Some(error.to_string());
+                    return;
+                }
                 self.screen = Screen::Confirm;
                 self.status = "Confirm destructive write.".to_string();
             }
@@ -852,6 +863,19 @@ impl App {
         }
     }
 
+    fn choose_install_target(&mut self, image: ImageEntry, custom: bool) {
+        if image.is_persistent_emmc()
+            && let Some(index) = self.devices.iter().position(|d| d.kind == TargetKind::Emmc)
+        {
+            self.target_index = index;
+        }
+        self.active_image = Some(image);
+        self.active_image_is_custom = custom;
+        self.active_image_is_update = false;
+        self.screen = Screen::TargetSelect;
+        self.status = "Choose target media.".to_string();
+    }
+
     pub fn dismiss_warning(&mut self) {
         self.warning = None;
     }
@@ -859,6 +883,13 @@ impl App {
     fn continue_to_image_list(&mut self) {
         if !self.update_checked {
             self.update_checked = true;
+            // The legacy update is a whole-device image. The resident disk also
+            // contains the installed OS, so its flasher update must never be offered.
+            if self.resident_emmc != Some(false) {
+                self.screen = Screen::ImageSelect;
+                self.status = "Choose an operating system image.".to_string();
+                return;
+            }
             self.update_image = available_update(&self.catalog, self.board.id.as_deref()).cloned();
             if let Some(image) = &self.update_image {
                 self.update_choice = UpdateChoice::Install;
@@ -1631,7 +1662,7 @@ impl App {
     }
 
     pub fn refresh_custom_images(&mut self) {
-        match scan_custom_images() {
+        match scan_custom_images(self.run_mode) {
             Ok(images) => {
                 self.custom_images = images;
                 self.custom_image_index = self
@@ -3258,8 +3289,31 @@ mod tests {
                 decoder_memory_size: None,
                 bmap_url: None,
                 signature_url: None,
+                install_profile: None,
             }],
         }
+    }
+
+    #[test]
+    fn persistent_image_defaults_to_emmc_and_refuses_wrong_media_before_review() {
+        let mut cat = catalog();
+        let image = &mut cat.images[0];
+        image.install_profile = Some(crate::manifest::InstallProfile::PersistentEmmcV1);
+        image.devices = vec!["tmds62levm".into()];
+        image.image_download_sha256 = Some("a".repeat(64));
+        image.extract_sha256 = Some("b".repeat(64));
+        let image = image.clone();
+        let mut evm = board();
+        evm.id = Some("tmds62levm".into());
+        let mut devices = list_devices(DeviceMode::Mock, None).unwrap();
+        devices.sort_by_key(|d| d.kind == TargetKind::Emmc);
+        let mut app = App::new(cat, evm, devices, RunMode::Mock, false, String::new(), None, None);
+        app.choose_install_target(image, false);
+        assert_eq!(app.selected_target().unwrap().kind, TargetKind::Emmc);
+        app.target_index = app.devices.iter().position(|d| d.kind == TargetKind::Sd).unwrap();
+        app.activate_selected();
+        assert_eq!(app.screen(), Screen::TargetSelect);
+        assert!(app.warning.as_ref().unwrap().contains("onboard eMMC"));
     }
 
     fn board() -> DetectedBoard {

@@ -1,7 +1,9 @@
 use std::fs;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 use serde::{Deserialize, Serialize};
+
+use crate::device::{InstallTarget, TargetKind};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Catalog {
@@ -34,6 +36,8 @@ pub struct ImageEntry {
     pub version: String,
     pub release_date: String,
     pub channel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_profile: Option<InstallProfile>,
     pub url: String,
     pub format: ImageFormat,
     #[serde(default)]
@@ -52,7 +56,33 @@ pub struct ImageEntry {
     pub signature_url: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum InstallProfile {
+    #[serde(rename = "persistent-emmc-v1")]
+    PersistentEmmcV1,
+}
+
 impl ImageEntry {
+    pub fn is_persistent_emmc(&self) -> bool {
+        self.install_profile == Some(InstallProfile::PersistentEmmcV1)
+    }
+
+    pub fn validate_persistent_target(&self, board_id: Option<&str>, target: &InstallTarget) -> anyhow::Result<()> {
+        if !self.is_persistent_emmc() {
+            return Ok(());
+        }
+        ensure!(target.kind == TargetKind::Emmc, "This persistent image requires onboard eMMC.");
+        let board = board_id.context("A detected board is required for a persistent image.")?;
+        ensure!(matches!(board, "tmds62levm" | "tmds64evm") && self.devices.as_slice() == [board], "The persistent image must match this EVM exactly.");
+        for hash in [&self.image_download_sha256, &self.extract_sha256] {
+            ensure!(hash.as_deref().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())), "Persistent images require SHA-256 for both the download and the disk image.");
+        }
+        ensure!(self.image_download_size.is_some_and(|n| n > 0), "Persistent image download size is missing.");
+        let bytes = self.extract_size.filter(|n| *n > 0).context("Persistent image disk size is missing.")?;
+        ensure!(target.size_bytes.is_some_and(|size| size >= bytes), "The eMMC must have at least {bytes} bytes of verified capacity.");
+        Ok(())
+    }
+
     pub fn category_label(&self) -> &str {
         self.category
             .as_deref()
