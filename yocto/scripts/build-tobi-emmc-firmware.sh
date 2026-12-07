@@ -49,13 +49,17 @@ printf '%s  %s\n' "$source_sha" "$source_archive" | sha256sum --check --status |
 }
 tar xzf "$source_archive" -C "$work/src" --strip-components=1
 patchdir="$repo/meta-tobi/recipes-bsp/u-boot/u-boot-ti-staging"
-for patch in "$patchdir"/000{3,4,5,7}-*.patch; do
+for patch in "$patchdir"/000{3,4,5,7,8,9}-*.patch; do
     git -C "$work/src" apply --check "$patch"
     git -C "$work/src" apply "$patch"
 done
 
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1774551508}
 make -C "$work/src" O="$work/build" "$config"
+if ! grep -qx 'CONFIG_TOBI_BOOT_LED=y' "$work/build/.config"; then
+    echo "The $board U-Boot proper is missing its boot LED configuration" >&2
+    exit 1
+fi
 # Request only the U-Boot proper packaging nodes. The other binman images
 # require separate BL1/BL31/TIFS/TEE builds and are supplied by the release.
 make -C "$work/src" -j"${JOBS:-$(nproc)}" O="$work/build" "BINMAN_.binman_stamp=$targets" .binman_stamp

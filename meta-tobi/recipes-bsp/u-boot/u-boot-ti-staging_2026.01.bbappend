@@ -4,6 +4,8 @@ SRC_URI:append = " \
     file://0003-spl-tobi-boot-mmc-from-filesystem.patch \
     file://0004-env-find-tobi-emmc-without-sd.patch \
     file://0005-mmc-permit-read-only-sd-cid.patch \
+    file://0008-ti-k3-boot-led.patch \
+    file://0009-ti-am68-am69-user-heartbeat-leds.patch \
 "
 
 # Start with BeaglePlay while the menu and media mappings are hardware-tested.
@@ -25,6 +27,10 @@ inherit python3native
 # generated configurations so a BSP change cannot silently restore raw boot.
 do_configure:append() {
     for config_file in $(find ${B} -name .config -type f); do
+        if grep -qx 'CONFIG_ARCH_K3=y' "$config_file" && grep -qx 'CONFIG_ARM64=y' "$config_file"; then
+            grep -qx 'CONFIG_TOBI_BOOT_LED=y' "$config_file" || \
+                bbfatal "The TOBI U-Boot proper must include the board boot LED in $config_file"
+        fi
         if grep -q '^CONFIG_ARCH_K3=y$' "$config_file" && \
            grep -q '^CONFIG_SPL_MMC=y$' "$config_file"; then
             for option in SPL_TOBI_MMC_FS_BOOT SYS_MMCSD_FS_BOOT SPL_FS_FAT SPL_LIBDISK_SUPPORT; do

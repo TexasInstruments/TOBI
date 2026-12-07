@@ -37,6 +37,12 @@ The experimental installer rewrites the full eMMC user area when switching OS im
 
 The build supports native TI Yocto WIC creation and a host composer for known TI SDK, TI Debian, Buildroot and Armbian layouts. Publishers can cap image size for smaller eMMC devices. The offline provisioner combines the installer SD and images for one board into a single card. [Design, board coverage and qualification](docs/persistent-recovery.md) · [Yocto build](yocto/README.md) · [Offline provisioner](tools/make-offline-provisioner.py)
 
+## Boot status LED on Experimental
+
+All eleven board targets use their Linux heartbeat LED during boot. The LED fades up and down about once every two seconds while TOBI’s main U-Boot runs, stays on at OS handoff, and switches to the kernel’s heartbeat once Linux registers the LED. On TMDS62LEVM watch the green LD9. On TMDS64EVM watch the red heartbeat LED on its I²C expander.
+
+This works on the standalone TOBI SD and on managed eMMC images that include the updated U-Boot. A distro that installs its own bootloader controls its own startup indication. [Board LEDs, firmware scope and verification](docs/boot-led.md)
+
 ## Install From A Release Image
 
 Download the image for your board from [TOBI 2026.12.3](https://github.com/TexasInstruments/TOBI/releases/tag/v2026.12.3). The release includes eleven board images named `TOBI-2026.12.3-<BOARD>.img.xz` and a `SHA256SUMS` file. Match the board label to the table above and verify the compressed image before writing it.

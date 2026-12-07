@@ -1,0 +1,565 @@
+From: TOBI project <tobi@localhost>
+Subject: [PATCH] k3: pulse the Linux heartbeat LED and hold it at handoff
+
+Drive the heartbeat selected by the active board's device tree from
+U-Boot proper. Use cooperative GPIO PWM in existing waits and keep
+I2C transactions serialized on boards with an expander. Leave the LED
+on before native Linux or EFI takes control.
+
+Upstream-Status: Inappropriate [TOBI boot indication]
+
+diff --git a/arch/arm/lib/bootm.c b/arch/arm/lib/bootm.c
+index 019eca9..d603b08 100644
+--- a/arch/arm/lib/bootm.c
++++ b/arch/arm/lib/bootm.c
+@@ -11,6 +11,7 @@
+  * Copyright (C) 2001  Erik Mouw (J.A.K.Mouw@its.tudelft.nl)
+  */
+ 
++#include <tobi_boot_led.h>
+ #include <bootm.h>
+ #include <bootstage.h>
+ #include <command.h>
+@@ -62,6 +63,8 @@ static void announce_and_cleanup(int fake)
+ 	bootstage_report();
+ #endif
+ 
++	if (!fake)
++		tobi_boot_led_handoff();
+ 	board_quiesce_devices();
+ 
+ 	printf("\nStarting kernel ...%s\n\n", fake ?
+diff --git a/arch/arm/mach-k3/Kconfig b/arch/arm/mach-k3/Kconfig
+index 581ee82..9c8fcd0 100644
+--- a/arch/arm/mach-k3/Kconfig
++++ b/arch/arm/mach-k3/Kconfig
+@@ -1,5 +1,17 @@
+ if ARCH_K3
+ 
++config TOBI_BOOT_LED
++	bool "Pulse the Linux heartbeat LED in TOBI U-Boot"
++	depends on ARM64 && DM_GPIO && OF_CONTROL
++	default y
++	select CYCLIC
++	select LED
++	select LED_GPIO
++	select GPIO_TPIC2810 if SOC_K3_AM642 && DM_I2C
++	help
++	  Use the heartbeat named in the board device tree and leave it on
++	  when handing control to Linux. Applies to U-Boot proper only.
++
+ choice
+ 	prompt "Texas Instruments' K3 based SoC select"
+ 	optional
+diff --git a/arch/arm/mach-k3/Makefile b/arch/arm/mach-k3/Makefile
+index be080c1..953a5d6 100644
+--- a/arch/arm/mach-k3/Makefile
++++ b/arch/arm/mach-k3/Makefile
+@@ -7,6 +7,8 @@ obj-$(CONFIG_ARM64) += arm64/
+ obj-$(CONFIG_CPU_V7R) += r5/
+ obj-$(CONFIG_OF_LIBFDT) += common_fdt.o
+ 
++obj-$(CONFIG_$(PHASE_)TOBI_BOOT_LED) += tobi-boot-led.o
++
+ obj-y += common.o security.o k3-ddr.o
+ obj-$(CONFIG_SOC_K3_AM625) += am62xx-lpm-common.o
+ obj-$(CONFIG_SOC_K3_AM62A7) += am62xx-lpm-common.o
+diff --git a/arch/arm/mach-k3/tobi-boot-led.c b/arch/arm/mach-k3/tobi-boot-led.c
+new file mode 100644
+index 0000000..b151210
+--- /dev/null
++++ b/arch/arm/mach-k3/tobi-boot-led.c
+@@ -0,0 +1,121 @@
++// SPDX-License-Identifier: GPL-2.0+
++/* Drive the Linux heartbeat LED while TOBI's U-Boot proper owns it. */
++
++#include <asm/global_data.h>
++#include <cyclic.h>
++#include <dm.h>
++#include <dm/ofnode.h>
++#include <led.h>
++#include <time.h>
++#include <tobi_boot_led.h>
++#include <linux/string.h>
++#include "tobi-led-wave.h"
++
++DECLARE_GLOBAL_DATA_PTR;
++
++static struct udevice *heartbeat;
++static struct cyclic_info pulse;
++static unsigned long epoch;
++static unsigned int i2c_busy;
++static bool pulsing;
++static int last_state;
++
++void tobi_boot_led_i2c_busy(bool enter)
++{
++	/* OMAP I2C controller operations can call schedule() via udelay(). */
++	if (!(gd->flags & GD_FLG_RELOC) || !heartbeat)
++		return;
++	if (enter)
++		++i2c_busy;
++	else
++		--i2c_busy;
++}
++
++static void stop_pulse(void)
++{
++	if (pulsing) {
++		cyclic_unregister(&pulse);
++		pulsing = false;
++	}
++}
++
++static void service_pulse(struct cyclic_info *unused)
++{
++	int on;
++
++	if (i2c_busy)
++		return;
++	on = tobi_led_pulse_on(timer_get_us() - epoch);
++	if (on != last_state) {
++		if (led_set_state(heartbeat, on ? LEDST_ON : LEDST_OFF)) {
++			/* A missing/disconnected expander must not stall every poll. */
++			stop_pulse();
++			return;
++		}
++		last_state = on;
++	}
++}
++
++void tobi_boot_led_start(void)
++{
++	ofnode bank, node, selected = ofnode_null();
++	const char *trigger;
++
++	ofnode_for_each_compatible_node(bank, "gpio-leds") {
++		if (!ofnode_is_enabled(bank))
++			continue;
++		ofnode_for_each_subnode(node, bank) {
++			trigger = ofnode_read_string(node, "linux,default-trigger");
++			if (!ofnode_is_enabled(node) || !trigger ||
++			    strcmp(trigger, "heartbeat"))
++				continue;
++			if (ofnode_valid(selected))
++				return;
++			selected = node;
++		}
++	}
++
++	/* Probing the LED also selects its parent's default pinmux. */
++	if (!ofnode_valid(selected) ||
++	    uclass_get_device_by_ofnode(UCLASS_LED, selected, &heartbeat))
++		return;
++	epoch = timer_get_us();
++	last_state = -1;
++	pulsing = true;
++	cyclic_register(&pulse, service_pulse, 125, "TOBI heartbeat LED");
++}
++
++void tobi_boot_led_handoff(void)
++{
++	stop_pulse();
++	if (heartbeat)
++		led_set_state(heartbeat, LEDST_ON);
++}
++
++void tobi_boot_led_detach(struct udevice *dev)
++{
++	if (dev == heartbeat) {
++		stop_pulse();
++		heartbeat = NULL;
++	}
++}
++
++void tobi_boot_led_wait(unsigned long usec)
++{
++	unsigned long start, elapsed;
++
++	if (!pulsing) {
++		udelay(usec);
++		return;
++	}
++	/* The stock menu/abort loops sleep 10 ms (> one PWM frame). Keep
++	 * their original elapsed time, including any expander write time.
++	 */
++	start = timer_get_us();
++	while ((elapsed = timer_get_us() - start) < usec) {
++		schedule();
++		elapsed = timer_get_us() - start;
++		if (elapsed < usec)
++			__udelay(min(usec - elapsed, 125UL));
++	}
++}
+diff --git a/arch/arm/mach-k3/tobi-led-wave.h b/arch/arm/mach-k3/tobi-led-wave.h
+new file mode 100644
+index 0000000..8032e2b
+--- /dev/null
++++ b/arch/arm/mach-k3/tobi-led-wave.h
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++#ifndef __TOBI_LED_WAVE_H
++#define __TOBI_LED_WAVE_H
++
++/*
++ * 122 Hz GPIO PWM, a 2.097 s breathing cycle. Calculate the duty once per
++ * carrier frame. Squaring the triangular ramp gives useful dim levels and
++ * a less abrupt start. All periods divide 2^32, including across wrap.
++ */
++static inline int tobi_led_pulse_on(unsigned int elapsed_us)
++{
++	unsigned int frame = (elapsed_us >> 13) & 255;
++	unsigned int ramp = frame <= 128 ? frame : 256 - frame;
++
++	return (elapsed_us & 8191) < ramp * ramp / 2;
++}
++
++#endif
+diff --git a/common/autoboot.c b/common/autoboot.c
+index e39f4a3..62bace2 100644
+--- a/common/autoboot.c
++++ b/common/autoboot.c
+@@ -4,6 +4,7 @@
+  * Wolfgang Denk, DENX Software Engineering, wd@denx.de.
+  */
+ 
++#include <tobi_boot_led.h>
+ #include <config.h>
+ #include <autoboot.h>
+ #include <bootretry.h>
+@@ -120,7 +121,7 @@ static int passwd_abort_crypt(uint64_t etime)
+ 				presskey_len++;
+ 			}
+ 		}
+-		udelay(10000);
++		tobi_boot_led_wait(10000);
+ 	} while (never_timeout || get_ticks() <= etime);
+ 
+ 	return abort;
+@@ -220,7 +221,7 @@ static int passwd_abort_sha256(uint64_t etime)
+ 			if (slow_equals(sha, sha_env, SHA256_SUM_LEN))
+ 				abort = 1;
+ 		}
+-		udelay(10000);
++		tobi_boot_led_wait(10000);
+ 	} while (!abort && get_ticks() <= etime);
+ 
+ 	free(presskey);
+@@ -308,7 +309,7 @@ static int passwd_abort_key(uint64_t etime)
+ 				abort = 1;
+ 			}
+ 		}
+-		udelay(10000);
++		tobi_boot_led_wait(10000);
+ 	} while (!abort && get_ticks() <= etime);
+ 
+ 	return abort;
+@@ -407,7 +408,7 @@ static int abortboot_single_key(int bootdelay)
+ 					menukey = key;
+ 				break;
+ 			}
+-			udelay(10000);
++			tobi_boot_led_wait(10000);
+ 		} while (!abort && get_timer(ts) < 1000);
+ 
+ 		printf("\rHit any key to stop autoboot: %1d\033[K", bootdelay);
+diff --git a/common/board_r.c b/common/board_r.c
+index 76f9fc0..baa0c06 100644
+--- a/common/board_r.c
++++ b/common/board_r.c
+@@ -9,6 +9,7 @@
+  * Marius Groeger <mgroeger@sysgo.de>
+  */
+ 
++#include <tobi_boot_led.h>
+ #include <config.h>
+ #include <api.h>
+ #include <bootstage.h>
+@@ -760,6 +761,7 @@ static void initcall_run_r(void)
+ #endif
+ 	INITCALL(initr_status_led);
+ 	INITCALL(initr_boot_led_blink);
++	tobi_boot_led_start();
+ 	/* PPC has a udelay(20) here dating from 2002. Why? */
+ #if CONFIG_IS_ENABLED(BOARD_LATE_INIT)
+ 	INITCALL(board_late_init);
+diff --git a/common/menu.c b/common/menu.c
+index ae5afa1..517c12d 100644
+--- a/common/menu.c
++++ b/common/menu.c
+@@ -4,6 +4,7 @@
+  * Copyright (c) 2019, NVIDIA CORPORATION. All rights reserved.
+  */
+ 
++#include <tobi_boot_led.h>
+ #include <ansi.h>
+ #include <cli.h>
+ #include <malloc.h>
+@@ -475,7 +476,7 @@ enum bootmenu_key bootmenu_autoboot_loop(struct bootmenu_data *menu,
+ 		for (i = 0; i < 100; ++i) {
+ 			if (!tstc()) {
+ 				schedule();
+-				mdelay(10);
++				tobi_boot_led_wait(10000);
+ 				continue;
+ 			}
+ 
+@@ -579,7 +580,7 @@ enum bootmenu_key bootmenu_loop(struct bootmenu_data *menu,
+ 	if (!c) {
+ 		while (!c && !tstc()) {
+ 			schedule();
+-			mdelay(10);
++			tobi_boot_led_wait(10000);
+ 			c = cli_ch_process(cch, errchar);
+ 			errchar = -ETIMEDOUT;
+ 		}
+diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
+index 2ed2bc8..776f4d3 100644
+--- a/drivers/gpio/Kconfig
++++ b/drivers/gpio/Kconfig
+@@ -530,6 +530,12 @@ config DM_74X164
+ 	  shift registers, such as 74lv165, 74hc595.
+ 	  This driver can be used to provide access to more gpio outputs.
+ 
++config GPIO_TPIC2810
++	bool "TI TPIC2810 output expander"
++	depends on DM_GPIO && DM_I2C
++	help
++	  Enable the eight GPIO outputs of the TI TPIC2810 LED driver.
++
+ config DM_PCA953X
+ 	bool "PCA95[357]x, PCA9698, TCA64xx, and MAX7310 I/O ports"
+ 	depends on DM_GPIO && DM_I2C
+diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
+index 910478c..09611d6 100644
+--- a/drivers/gpio/Makefile
++++ b/drivers/gpio/Makefile
+@@ -10,6 +10,7 @@ endif
+ obj-$(CONFIG_$(PHASE_)DM_GPIO) += gpio-uclass.o
+ 
+ obj-$(CONFIG_$(PHASE_)DWAPB_GPIO)	+= dwapb_gpio.o
++obj-$(CONFIG_$(PHASE_)GPIO_TPIC2810) += tpic2810.o
+ obj-$(CONFIG_$(PHASE_)DM_PCA953X)	+= pca953x_gpio.o
+ 
+ obj-$(CONFIG_ADI_GPIO)		+= gpio-adi-adsp.o
+diff --git a/drivers/gpio/tpic2810.c b/drivers/gpio/tpic2810.c
+new file mode 100644
+index 0000000..a6f01f0
+--- /dev/null
++++ b/drivers/gpio/tpic2810.c
+@@ -0,0 +1,67 @@
++// SPDX-License-Identifier: GPL-2.0+
++/* Output-only 8-channel LED sink on the AM64x starter kit. */
++#include <dm.h>
++#include <i2c.h>
++#include <asm/gpio.h>
++
++#define TPIC2810_READ_SHIFT	0x11
++#define TPIC2810_WRITE_LATCH	0x44
++
++static int tpic2810_set_value(struct udevice *dev, uint pin, int value)
++{
++	u8 *outputs = dev_get_priv(dev);
++	u8 next = value ? *outputs | BIT(pin) : *outputs & ~BIT(pin);
++	int ret;
++
++	ret = dm_i2c_reg_write(dev, TPIC2810_WRITE_LATCH, next);
++	if (!ret)
++		*outputs = next;
++	return ret;
++}
++
++static int tpic2810_get_value(struct udevice *dev, uint pin)
++{
++	u8 *outputs = dev_get_priv(dev);
++
++	return !!(*outputs & BIT(pin));
++}
++
++static int tpic2810_get_function(struct udevice *dev, uint pin)
++{
++	return GPIOF_OUTPUT;
++}
++
++static int tpic2810_probe(struct udevice *dev)
++{
++	struct gpio_dev_priv *bank = dev_get_uclass_priv(dev);
++	u8 *outputs = dev_get_priv(dev);
++	int initial = dm_i2c_reg_read(dev, TPIC2810_READ_SHIFT);
++
++	if (initial < 0)
++		return initial;
++	*outputs = initial;
++	bank->gpio_count = 8;
++	bank->bank_name = dev->name;
++	return 0;
++}
++
++static const struct dm_gpio_ops tpic2810_ops = {
++	.direction_output = tpic2810_set_value,
++	.get_function = tpic2810_get_function,
++	.get_value = tpic2810_get_value,
++	.set_value = tpic2810_set_value,
++};
++
++static const struct udevice_id tpic2810_ids[] = {
++	{ .compatible = "ti,tpic2810" },
++	{}
++};
++
++U_BOOT_DRIVER(tpic2810) = {
++	.name = "tpic2810",
++	.id = UCLASS_GPIO,
++	.of_match = tpic2810_ids,
++	.ops = &tpic2810_ops,
++	.priv_auto = sizeof(u8),
++	.probe = tpic2810_probe,
++};
+diff --git a/drivers/i2c/omap24xx_i2c.c b/drivers/i2c/omap24xx_i2c.c
+index 2c6f8ea..95889f2 100644
+--- a/drivers/i2c/omap24xx_i2c.c
++++ b/drivers/i2c/omap24xx_i2c.c
+@@ -38,6 +38,7 @@
+  *
+  */
+ 
++#include <tobi_boot_led.h>
+ #include <dm.h>
+ #include <i2c.h>
+ #include <log.h>
+@@ -1057,7 +1058,7 @@ xfer_exit:
+ 	return i2c_error;
+ }
+ 
+-static int omap_i2c_xfer(struct udevice *bus, struct i2c_msg *msg, int nmsgs)
++static int omap_i2c_do_xfer(struct udevice *bus, struct i2c_msg *msg, int nmsgs)
+ {
+ 	struct omap_i2c *priv = dev_get_priv(bus);
+ 	int ret;
+@@ -1102,14 +1103,28 @@ static int omap_i2c_xfer(struct udevice *bus, struct i2c_msg *msg, int nmsgs)
+ 	return 0;
+ }
+ 
++/* Cooperative LED callbacks can run inside this controller's wait loops. */
++static int omap_i2c_xfer(struct udevice *bus, struct i2c_msg *msg, int nmsgs)
++{
++	int ret;
++
++	tobi_boot_led_i2c_busy(true);
++	ret = omap_i2c_do_xfer(bus, msg, nmsgs);
++	tobi_boot_led_i2c_busy(false);
++	return ret;
++}
++
+ static int omap_i2c_set_bus_speed(struct udevice *bus, unsigned int speed)
+ {
+ 	struct omap_i2c *priv = dev_get_priv(bus);
+ 
+-	priv->speed = speed;
++	int ret;
+ 
+-	return __omap24_i2c_setspeed(priv->regs, priv->ip_rev, speed,
+-				     &priv->waitdelay);
++	priv->speed = speed;
++	tobi_boot_led_i2c_busy(true);
++	ret = __omap24_i2c_setspeed(priv->regs, priv->ip_rev, speed, &priv->waitdelay);
++	tobi_boot_led_i2c_busy(false);
++	return ret;
+ }
+ 
+ static int omap_i2c_probe_chip(struct udevice *bus, uint chip_addr,
+@@ -1117,8 +1132,12 @@ static int omap_i2c_probe_chip(struct udevice *bus, uint chip_addr,
+ {
+ 	struct omap_i2c *priv = dev_get_priv(bus);
+ 
+-	return __omap24_i2c_probe(priv->regs, priv->ip_rev, priv->waitdelay,
+-				  chip_addr) ? -EREMOTEIO : 0;
++	int ret;
++
++	tobi_boot_led_i2c_busy(true);
++	ret = __omap24_i2c_probe(priv->regs, priv->ip_rev, priv->waitdelay, chip_addr);
++	tobi_boot_led_i2c_busy(false);
++	return ret ? -EREMOTEIO : 0;
+ }
+ 
+ static int omap_i2c_probe(struct udevice *bus)
+@@ -1131,8 +1150,10 @@ static int omap_i2c_probe(struct udevice *bus)
+ 				 MAP_NOCACHE);
+ 	priv->ip_rev = plat->ip_rev;
+ 
++	tobi_boot_led_i2c_busy(true);
+ 	__omap24_i2c_init(priv->regs, priv->ip_rev, priv->speed, 0,
+ 			  &priv->waitdelay);
++	tobi_boot_led_i2c_busy(false);
+ 
+ 	return 0;
+ }
+diff --git a/drivers/led/led_gpio.c b/drivers/led/led_gpio.c
+index ce22fb4..d2883a3 100644
+--- a/drivers/led/led_gpio.c
++++ b/drivers/led/led_gpio.c
+@@ -4,6 +4,7 @@
+  * Written by Simon Glass <sjg@chromium.org>
+  */
+ 
++#include <tobi_boot_led.h>
+ #include <dm.h>
+ #include <errno.h>
+ #include <led.h>
+@@ -69,6 +70,7 @@ static int led_gpio_remove(struct udevice *dev)
+ #ifndef CONFIG_SANDBOX
+ 	struct led_gpio_priv *priv = dev_get_priv(dev);
+ 
++	tobi_boot_led_detach(dev);
+ 	if (dm_gpio_is_valid(&priv->gpio))
+ 		dm_gpio_free(dev, &priv->gpio);
+ #endif
+diff --git a/include/tobi_boot_led.h b/include/tobi_boot_led.h
+new file mode 100644
+index 0000000..103c474
+--- /dev/null
++++ b/include/tobi_boot_led.h
+@@ -0,0 +1,22 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++#ifndef __TOBI_BOOT_LED_H
++#define __TOBI_BOOT_LED_H
++
++#include <linux/delay.h>
++
++struct udevice;
++
++#if CONFIG_IS_ENABLED(TOBI_BOOT_LED)
++void tobi_boot_led_start(void);
++void tobi_boot_led_handoff(void);
++void tobi_boot_led_detach(struct udevice *dev);
++void tobi_boot_led_i2c_busy(bool enter);
++void tobi_boot_led_wait(unsigned long usec);
++#else
++static inline void tobi_boot_led_start(void) {}
++static inline void tobi_boot_led_handoff(void) {}
++static inline void tobi_boot_led_detach(struct udevice *dev) {}
++static inline void tobi_boot_led_i2c_busy(bool enter) {}
++static inline void tobi_boot_led_wait(unsigned long usec) { udelay(usec); }
++#endif
++#endif
+diff --git a/lib/efi_loader/efi_boottime.c b/lib/efi_loader/efi_boottime.c
+index ddc935d..f45ad61 100644
+--- a/lib/efi_loader/efi_boottime.c
++++ b/lib/efi_loader/efi_boottime.c
+@@ -7,6 +7,7 @@
+ 
+ #define LOG_CATEGORY LOGC_EFI
+ 
++#include <tobi_boot_led.h>
+ #include <bootm.h>
+ #include <div64.h>
+ #include <dm/device.h>
+@@ -2206,6 +2207,8 @@ static efi_status_t EFIAPI efi_exit_boot_services(efi_handle_t image_handle,
+ 		}
+ 	}
+ 
++	tobi_boot_led_handoff();
++
+ 	/* Stop all timer related activities */
+ 	timers_enabled = false;
+ 

@@ -1,0 +1,81 @@
+From: TOBI Maintainers <tobi@example.invalid>
+Subject: [PATCH] arm: dts: ti: describe AM68 and AM69 SK user LEDs
+
+Describe the active-high red software-controlled LED on each SK. Use
+the board-specific wakeup pad offset and leave the LED on when Linux
+attaches its heartbeat trigger. The GPIO and pinctrl definitions apply
+only to the two starter-kit device trees. AM68 uses the user LED
+path of the base-board mux and leaves its CPLD programming selector
+alone.
+
+Board wiring: TI SPRUJ68A section 2.2.3 and SPRUJ70B section 2.1.2.3.
+Pad addresses: TI SPRSP91D table 5-1 and SPRSP92F table 5-1.
+
+Upstream-Status: Pending
+
+diff --git a/dts/upstream/src/arm64/ti/k3-am68-sk-base-board.dts b/dts/upstream/src/arm64/ti/k3-am68-sk-base-board.dts
+--- a/dts/upstream/src/arm64/ti/k3-am68-sk-base-board.dts
++++ b/dts/upstream/src/arm64/ti/k3-am68-sk-base-board.dts
+@@ -16,2 +16,12 @@
+ 
++#include <dt-bindings/leds/common.h>
++
++&wkup_pmx1 {
++	user_led_pins: user-led-default-pins {
++		pinctrl-single,pins = <
++			J721S2_WKUP_IOPAD(0x000, PIN_OUTPUT, 7) /* (F14) MCU_OSPI0_CSn2.WKUP_GPIO0_29 */
++		>;
++	};
++};
++
+ / {
+@@ -19,2 +29,16 @@
+ 	model = "Texas Instruments AM68 SK";
++
++	leds {
++		compatible = "gpio-leds";
++		pinctrl-names = "default";
++		pinctrl-0 = <&user_led_pins>;
++
++		led-0 {
++			color = <LED_COLOR_ID_RED>;
++			function = LED_FUNCTION_HEARTBEAT;
++			gpios = <&wkup_gpio0 29 GPIO_ACTIVE_HIGH>;
++			linux,default-trigger = "heartbeat";
++			default-state = "on";
++		};
++	};
+ 
+diff --git a/dts/upstream/src/arm64/ti/k3-am69-sk.dts b/dts/upstream/src/arm64/ti/k3-am69-sk.dts
+--- a/dts/upstream/src/arm64/ti/k3-am69-sk.dts
++++ b/dts/upstream/src/arm64/ti/k3-am69-sk.dts
+@@ -14,2 +14,12 @@
+ 
++#include <dt-bindings/leds/common.h>
++
++&wkup_pmx2 {
++	user_led_pins: user-led-default-pins {
++		pinctrl-single,pins = <
++			J784S4_WKUP_IOPAD(0x03c, PIN_OUTPUT, 7) /* (H36) MCU_SPI0_D0.WKUP_GPIO0_55 */
++		>;
++	};
++};
++
+ / {
+@@ -17,2 +27,16 @@
+ 	model = "Texas Instruments AM69 SK";
++
++	leds {
++		compatible = "gpio-leds";
++		pinctrl-names = "default";
++		pinctrl-0 = <&user_led_pins>;
++
++		led-0 {
++			color = <LED_COLOR_ID_RED>;
++			function = LED_FUNCTION_HEARTBEAT;
++			gpios = <&wkup_gpio0 55 GPIO_ACTIVE_HIGH>;
++			linux,default-trigger = "heartbeat";
++			default-state = "on";
++		};
++	};
+ 

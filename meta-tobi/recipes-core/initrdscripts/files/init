@@ -66,6 +66,13 @@ configure_memory_tuning() {
 load_modules() {
     command -v modprobe >/dev/null 2>&1 || return 0
 
+    # The SK-AM64B heartbeat is on an I2C LED driver. The standalone
+    # initramfs has no udev to load the module for this device.
+    if [ -r /proc/device-tree/compatible ] &&
+       tr '\000' '\n' </proc/device-tree/compatible | grep -qx 'ti,am642-sk'; then
+        modprobe gpio-tpic2810 >/dev/null 2>&1 || true
+    fi
+
     # These are intentionally best-effort. The exact built-in/module split can
     # differ across TI SDK kernels, and missing modules should not block TOBI.
     for module in \

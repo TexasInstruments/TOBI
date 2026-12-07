@@ -1,0 +1,110 @@
+Subject: [PATCH] arm64: dts: ti: keep the boot heartbeat lit at Linux probe
+
+Initialize the heartbeat output high as the Linux LED driver takes ownership
+from firmware. The heartbeat trigger performs all subsequent changes. AM62L
+already sets this state. On AM64 SK register LED8 ahead of its siblings:
+the TPIC2810 driver writes the whole output bank from an initially empty
+shadow, so this also preserves LED8 while the other seven outputs register.
+
+Upstream-Status: Inappropriate [TOBI firmware handoff]
+
+diff --git a/arch/arm64/boot/dts/ti/k3-am625-beagleplay.dts b/arch/arm64/boot/dts/ti/k3-am625-beagleplay.dts
+index 9a5216a..a329b12 100644
+--- a/arch/arm64/boot/dts/ti/k3-am625-beagleplay.dts
++++ b/arch/arm64/boot/dts/ti/k3-am625-beagleplay.dts
+@@ -163,7 +163,7 @@
+ 			gpios = <&main_gpio0 3 GPIO_ACTIVE_HIGH>;
+ 			linux,default-trigger = "heartbeat";
+ 			function = LED_FUNCTION_HEARTBEAT;
+-			default-state = "off";
++			default-state = "on";
+ 		};
+ 
+ 		led-1 {
+diff --git a/arch/arm64/boot/dts/ti/k3-am62a7-sk.dts b/arch/arm64/boot/dts/ti/k3-am62a7-sk.dts
+index 54a0e7f..18d51e2 100644
+--- a/arch/arm64/boot/dts/ti/k3-am62a7-sk.dts
++++ b/arch/arm64/boot/dts/ti/k3-am62a7-sk.dts
+@@ -169,7 +169,7 @@
+ 			gpios = <&main_gpio1 49 GPIO_ACTIVE_HIGH>;
+ 			linux,default-trigger = "heartbeat";
+ 			function = LED_FUNCTION_HEARTBEAT;
+-			default-state = "off";
++			default-state = "on";
+ 		};
+ 	};
+ 
+diff --git a/arch/arm64/boot/dts/ti/k3-am62p5-sk.dts b/arch/arm64/boot/dts/ti/k3-am62p5-sk.dts
+index e40abe7..5618dac 100644
+--- a/arch/arm64/boot/dts/ti/k3-am62p5-sk.dts
++++ b/arch/arm64/boot/dts/ti/k3-am62p5-sk.dts
+@@ -176,7 +176,7 @@
+ 			gpios = <&main_gpio1 49 GPIO_ACTIVE_HIGH>;
+ 			linux,default-trigger = "heartbeat";
+ 			function = LED_FUNCTION_HEARTBEAT;
+-			default-state = "off";
++			default-state = "on";
+ 		};
+ 	};
+ 
+diff --git a/arch/arm64/boot/dts/ti/k3-am62x-sk-common.dtsi b/arch/arm64/boot/dts/ti/k3-am62x-sk-common.dtsi
+index 08c57ed..385c86a 100644
+--- a/arch/arm64/boot/dts/ti/k3-am62x-sk-common.dtsi
++++ b/arch/arm64/boot/dts/ti/k3-am62x-sk-common.dtsi
+@@ -104,7 +104,7 @@
+ 			gpios = <&main_gpio1 49 GPIO_ACTIVE_HIGH>;
+ 			linux,default-trigger = "heartbeat";
+ 			function = LED_FUNCTION_HEARTBEAT;
+-			default-state = "off";
++			default-state = "on";
+ 		};
+ 	};
+ 
+diff --git a/arch/arm64/boot/dts/ti/k3-am642-evm.dts b/arch/arm64/boot/dts/ti/k3-am642-evm.dts
+index 1267ab0..0806f38 100644
+--- a/arch/arm64/boot/dts/ti/k3-am642-evm.dts
++++ b/arch/arm64/boot/dts/ti/k3-am642-evm.dts
+@@ -147,7 +147,7 @@
+ 			gpios = <&exp1 16 GPIO_ACTIVE_HIGH>;
+ 			linux,default-trigger = "heartbeat";
+ 			function = LED_FUNCTION_HEARTBEAT;
+-			default-state = "off";
++			default-state = "on";
+ 		};
+ 	};
+ 
+diff --git a/arch/arm64/boot/dts/ti/k3-am642-sk.dts b/arch/arm64/boot/dts/ti/k3-am642-sk.dts
+index 4a8b7cc..bf29bf9 100644
+--- a/arch/arm64/boot/dts/ti/k3-am642-sk.dts
++++ b/arch/arm64/boot/dts/ti/k3-am642-sk.dts
+@@ -130,6 +130,15 @@
+ 	led-controller {
+ 		compatible = "gpio-leds";
+ 
++		led-7 {
++			color = <LED_COLOR_ID_AMBER>;
++			function = LED_FUNCTION_HEARTBEAT;
++			function-enumerator = <8>;
++			linux,default-trigger = "heartbeat";
++			default-state = "on";
++			gpios = <&exp2 7 GPIO_ACTIVE_HIGH>;
++		};
++
+ 		led-0 {
+ 			color = <LED_COLOR_ID_GREEN>;
+ 			function = LED_FUNCTION_INDICATOR;
+@@ -185,14 +194,6 @@
+ 			gpios = <&exp2 6 GPIO_ACTIVE_HIGH>;
+ 			default-state = "off";
+ 		};
+-
+-		led-7 {
+-			color = <LED_COLOR_ID_AMBER>;
+-			function = LED_FUNCTION_HEARTBEAT;
+-			function-enumerator = <8>;
+-			linux,default-trigger = "heartbeat";
+-			gpios = <&exp2 7 GPIO_ACTIVE_HIGH>;
+-		};
+ 	};
+ };
+ 

@@ -36,7 +36,7 @@
 </section>
 <section id="status-leds" class="connection-guide" aria-labelledby="led-title">
   <h2 id="led-title">Check the status LEDs</h2>
-  <p>Plug the powered USB-C cable into J17 and look for three steady green lights. Once the TOBI kernel starts, look for a fourth green LED that blinks.</p>
+  <p>Plug the powered USB-C cable into J17 and look for three steady green lights. Watch the fourth green LED, LD9, for boot progress.</p>
   $led_check
   <dl class="led-checks">
     <dt>LD8 · J17 input voltage</dt>
@@ -45,8 +45,8 @@
     <dd>Steady after successful power negotiation. If LD8 lights but LD5 stays dark, check that the adapter and cable support the board’s power requirements.</dd>
     <dt>LD6 · Board power good</dt>
     <dd>Steady once the board reports power good. If the input LEDs light but LD6 stays dark, check the supply before troubleshooting the boot media.</dd>
-    <dt>LD9 · Linux heartbeat</dt>
-    <dd>The green SoC user LED blinks once Linux enables its heartbeat. In the board-status close-up, LD9 is below and slightly right of LD6. If LD6 is steady but LD9 stays dark and TOBI never appears, disconnect power, check the TOBI MicroSD and SD boot switches, then watch <a href="#usb-serial">J7 UART</a> during the next boot.</dd>
+    <dt>LD9 · Boot and Linux heartbeat</dt>
+    <dd>With the experimental TOBI firmware, LD9 fades up and down while U-Boot is active, goes steady at kernel handoff, then blinks when Linux takes control. The published 2026.12.3 installer shows the Linux heartbeat. In the board-status close-up, LD9 is below and slightly right of LD6. If LD6 is steady but LD9 stays dark and TOBI never appears, disconnect power, check the TOBI MicroSD and SD boot switches, then watch <a href="#usb-serial">J7 UART</a> during the next boot.</dd>
   </dl>
   <details id="j19-power" class="console-path">
     <summary>Power connected to J19 instead?</summary>
