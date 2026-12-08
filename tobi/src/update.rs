@@ -16,27 +16,84 @@ fn select_update<'a>(
     board_id: Option<&str>,
     current_version: &str,
 ) -> Option<&'a ImageEntry> {
+    let current = ReleaseVersion::parse(current_version)?;
+    let image = latest_for_board(catalog, board_id, |_, _| true)?;
+    (ReleaseVersion::parse(&image.version)? > current).then_some(image)
+}
+
+/// The latest public standalone flasher is also installable on a second disk,
+/// including when the running installer already has that version.
+pub(crate) fn latest_stable_image<'a>(
+    catalog: &'a Catalog,
+    board_id: Option<&str>,
+) -> Option<&'a ImageEntry> {
+    latest_for_board(catalog, board_id, |image, board| {
+        image.devices.as_slice() == [board]
+            && image.id == format!("tobi-flasher-{board}-{}", image.version)
+            && image.install_profile.is_none()
+    })
+}
+
+pub(crate) fn is_public_release_record(image: &ImageEntry) -> bool {
+    let prefix = match image.category_label() {
+        "TOBI" => "tobi-flasher-",
+        "Recovery" => "tobi-recovery-",
+        _ => return false,
+    };
+    let [board] = image.devices.as_slice() else {
+        return false;
+    };
+    !board.is_empty()
+        && ReleaseVersion::parse(&image.version).is_some()
+        && image.id == format!("{prefix}{board}-{}", image.version)
+}
+
+/// A private catalog may publish a manual recovery image without supplying any
+/// canonical updater record. Such an image uses the ordinary installation path.
+pub(crate) fn standalone_recovery_alias<'a>(
+    catalog: &'a Catalog,
+    board_id: Option<&str>,
+) -> Option<&'a ImageEntry> {
+    let board_id = board_id?;
+    let records = catalog
+        .images
+        .iter()
+        .filter(|image| image.devices.as_slice() == [board_id] && is_public_release_record(image));
+    if catalog.schema_version != 1
+        || records
+            .clone()
+            .any(|image| image.category_label() == "TOBI")
+    {
+        return None;
+    }
+    newest_release(records)
+}
+
+fn latest_for_board<'a>(
+    catalog: &'a Catalog,
+    board_id: Option<&str>,
+    accepts: impl Fn(&ImageEntry, &str) -> bool,
+) -> Option<&'a ImageEntry> {
     let board_id = board_id.filter(|id| !id.is_empty())?;
     if catalog.schema_version != 1 || !catalog.devices.iter().any(|device| device.id == board_id) {
         return None;
     }
-    let current = ReleaseVersion::parse(current_version)?;
+    let releases = catalog.images.iter().filter(|image| {
+        image.category_label() == "TOBI"
+            && image.channel == "stable"
+            && image.devices.iter().any(|device| device == board_id)
+            && accepts(image, board_id)
+    });
+    newest_release(releases).filter(|image| has_update_integrity(image))
+}
+
+fn newest_release<'a>(images: impl Iterator<Item = &'a ImageEntry>) -> Option<&'a ImageEntry> {
     let mut newest = None;
     let mut duplicate = false;
-
-    for image in &catalog.images {
-        if image.category_label() != "TOBI"
-            || image.channel != "stable"
-            || !image.devices.iter().any(|device| device == board_id)
-        {
-            continue;
-        }
+    for image in images {
         let Some(version) = ReleaseVersion::parse(&image.version) else {
             continue;
         };
-        if version <= current {
-            continue;
-        }
         match newest {
             Some((best, _)) if version < best => {}
             Some((best, _)) if version == best => duplicate = true,
@@ -48,7 +105,7 @@ fn select_update<'a>(
     }
 
     let (_, image) = newest?;
-    (!duplicate && has_update_integrity(image)).then_some(image)
+    (!duplicate).then_some(image)
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -132,6 +189,21 @@ mod tests {
             }],
             images,
         }
+    }
+
+    #[test]
+    fn reserved_recovery_identity_requires_one_matching_board_and_version() {
+        let mut alias = image("2026.12.3");
+        alias.category = Some("Recovery".into());
+        alias.id = format!("tobi-recovery-{BOARD}-2026.12.3");
+        assert!(is_public_release_record(&alias));
+        alias.devices.push("tmds64evm".into());
+        assert!(!is_public_release_record(&alias));
+        alias.devices.remove(0);
+        assert!(!is_public_release_record(&alias));
+        alias.devices = vec![BOARD.into()];
+        alias.version = "2026.12.2".into();
+        assert!(!is_public_release_record(&alias));
     }
 
     #[test]

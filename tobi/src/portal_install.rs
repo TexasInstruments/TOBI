@@ -386,6 +386,7 @@ impl WebInstaller {
         ) {
             Ok(mut catalog) => {
                 crate::app::filter_catalog_for_board(&mut catalog, &self.board);
+                crate::app::prepare_recovery_listing(&mut catalog, self.board.id.as_deref());
                 let remote_catalog = manifest::is_remote_source(&self.manifest);
                 images.extend(catalog.images.into_iter().filter(|image| {
                     image.category_label() != "TOBI"
@@ -743,6 +744,37 @@ mod tests {
         let web = WebInstaller::new(board, args);
         web.lock().catalog = Some(catalog.images);
         (dir, web, target.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn recovery_is_listed_once_and_can_be_reviewed_on_the_selected_storage() {
+        let (dir, web, _) = fixture("mock", false);
+        let mut catalog: manifest::Catalog =
+            serde_json::from_str(include_str!("../../catalog.json")).unwrap();
+        let board = web.board.id.as_deref().unwrap();
+        let release = crate::update::latest_stable_image(&catalog, Some(board)).unwrap();
+        let id = format!("tobi-recovery-{board}-{}", release.version);
+
+        for has_recovery_entries in [true, false] {
+            if !has_recovery_entries {
+                catalog.images.retain(|image| image.category_label() != "Recovery");
+            }
+            fs::write(
+                dir.path().join("catalog.json"),
+                serde_json::to_vec(&catalog).unwrap(),
+            ).unwrap();
+            web.load_images();
+            let review = web.review(&id, "mock-sd").unwrap();
+            assert_eq!(review["image"]["category"], "Recovery");
+            assert_eq!(review["storage"]["id"], "mock-sd");
+            let state = web.lock();
+            let images = state.catalog.as_ref().unwrap();
+            assert_eq!(
+                images.iter().filter(|image| image.category_label() == "Recovery").count(),
+                1
+            );
+            assert!(!images.iter().any(|image| image.category_label() == "TOBI"));
+        }
     }
 
     #[test]

@@ -329,4 +329,41 @@ mod tests {
         );
         assert!(catalog.images.len() > 4);
     }
+
+    #[test]
+    fn recovery_entries_match_each_boards_latest_stable_tobi_image() {
+        let catalog: Catalog = serde_json::from_str(include_str!("../../catalog.json")).unwrap();
+        let entries: Vec<_> = catalog.images.iter()
+            .filter(|image| image.category_label() == "Recovery" && image.id.starts_with("tobi-recovery-"))
+            .collect();
+        assert_eq!(
+            entries.len(), catalog.devices.len(),
+            "expected one TOBI Recovery entry per board"
+        );
+
+        for board in &catalog.devices {
+            let latest = crate::update::latest_stable_image(&catalog, Some(&board.id))
+                .unwrap_or_else(|| panic!("missing verified stable TOBI release for {}", board.id));
+            let recovery = entries.iter().copied()
+                .find(|image| image.devices.as_slice() == [board.id.as_str()])
+                .unwrap_or_else(|| panic!("missing TOBI Recovery entry for {}", board.id));
+            assert_eq!(latest.category_label(), "TOBI");
+            assert!(
+                recovery.description.contains(&board.name),
+                "description must identify {}", board.name
+            );
+
+            // Only the catalog identity and user-facing copy differ from the self-update entry.
+            let mut expected = latest.clone();
+            expected.id = format!("tobi-recovery-{}-{}", board.id, latest.version);
+            expected.name = "TOBI Recovery".into();
+            expected.description.clone_from(&recovery.description);
+            expected.category = Some("Recovery".into());
+            assert_eq!(
+                serde_json::to_value(recovery).unwrap(),
+                serde_json::to_value(expected).unwrap(),
+                "Recovery release metadata for {} has drifted from {}", board.id, latest.id
+            );
+        }
+    }
 }

@@ -89,6 +89,10 @@ The public OS catalog is hosted from this GitHub repository:
 https://raw.githubusercontent.com/TexasInstruments/TOBI/master/catalog.json
 ```
 
+Choose **Recovery → TOBI Recovery** to install the standalone recovery tool for your board. Select the destination and confirm the erase as you would for an OS image. This option is available even when you are already running the latest release.
+
+When publishing new TOBI images, update each board’s `TOBI` self-update entry and its `Recovery` entry together. Both point to the same release asset and use the same sizes and checksums. Run `cargo test --locked --manifest-path tobi/Cargo.toml` to check the pairs.
+
 TOBI uses that URL by default. For local testing or private catalogs, pass another source:
 
 ```sh

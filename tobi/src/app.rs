@@ -171,6 +171,7 @@ pub struct App {
     wifi: WifiConfig,
     screen: Screen,
     update_checked: bool,
+    update_candidate: Option<ImageEntry>,
     update_image: Option<ImageEntry>,
     update_choice: UpdateChoice,
     update_target: Option<InstallTarget>,
@@ -210,9 +211,7 @@ impl App {
         proxy_url: Option<String>,
         warning: Option<String>,
     ) -> Self {
-        filter_catalog_for_board(&mut catalog, &board);
-        catalog.images.push(custom_placeholder());
-        sort_images_for_display(&mut catalog.images);
+        let update_candidate = prepare_console_catalog(&mut catalog, &board);
         let image_index = catalog
             .images
             .iter()
@@ -251,6 +250,7 @@ impl App {
             },
             screen: Screen::Welcome,
             update_checked: false,
+            update_candidate,
             update_image: None,
             update_choice: UpdateChoice::Install,
             update_target: None,
@@ -890,7 +890,7 @@ impl App {
                 self.status = "Choose an operating system image.".to_string();
                 return;
             }
-            self.update_image = available_update(&self.catalog, self.board.id.as_deref()).cloned();
+            self.update_image = self.update_candidate.take();
             if let Some(image) = &self.update_image {
                 self.update_choice = UpdateChoice::Install;
                 match current_boot_target(self.run_mode, &self.devices).and_then(|target| {
@@ -1880,9 +1880,7 @@ impl App {
         if self.board.id.is_none() {
             self.board = board::detect_board(self.run_mode, &catalog);
         }
-        filter_catalog_for_board(&mut catalog, &self.board);
-        catalog.images.push(custom_placeholder());
-        sort_images_for_display(&mut catalog.images);
+        self.update_candidate = prepare_console_catalog(&mut catalog, &self.board);
         self.catalog = catalog;
         self.image_index = self
             .catalog
@@ -2039,6 +2037,44 @@ fn previous_index(current: usize, len: usize) -> usize {
     } else {
         (current + len - 1) % len
     }
+}
+
+fn prepare_console_catalog(catalog: &mut Catalog, board: &DetectedBoard) -> Option<ImageEntry> {
+    filter_catalog_for_board(catalog, board);
+    let update = available_update(catalog, board.id.as_deref()).cloned();
+    prepare_recovery_listing(catalog, board.id.as_deref());
+    catalog.images.push(custom_placeholder());
+    sort_images_for_display(&mut catalog.images);
+    update
+}
+
+/// Prefer canonical install metadata when the catalog includes a flasher.
+/// Private catalogs may also publish a standalone manual entry.
+pub(crate) fn prepare_recovery_listing(catalog: &mut Catalog, board_id: Option<&str>) {
+    let manual = crate::update::latest_stable_image(catalog, board_id)
+        .map(|image| {
+            let mut manual = image.clone();
+            manual.id = image.id.replacen("tobi-flasher-", "tobi-recovery-", 1);
+            manual.category = Some("Recovery".into());
+            manual.name = "TOBI Recovery".into();
+            manual.recommended = false;
+            if let Some(alias) = catalog.images.iter().find(|entry| {
+                entry.category_label() == "Recovery"
+                    && entry.id == manual.id
+                    && entry.devices == image.devices
+                    && entry.version == image.version
+                    && entry.url == image.url
+            }) {
+                manual.name.clone_from(&alias.name);
+                manual.description.clone_from(&alias.description);
+            }
+            manual
+        })
+        .or_else(|| crate::update::standalone_recovery_alias(catalog, board_id).cloned());
+    catalog
+        .images
+        .retain(|image| !crate::update::is_public_release_record(image));
+    catalog.images.extend(manual);
 }
 
 pub(crate) fn filter_catalog_for_board(catalog: &mut Catalog, board: &DetectedBoard) {
@@ -2658,6 +2694,123 @@ mod tests {
         assert_eq!(app.update_image().unwrap().version, "2099.1.1");
         assert!(app.status().contains("Reboot required"));
         assert!(app.install_rx.is_none());
+    }
+
+    #[test]
+    fn public_recovery_is_a_manual_install_and_keeps_the_canonical_update_after_reload() {
+        let mut catalog = update_catalog();
+        let canonical = catalog.images.last_mut().unwrap();
+        canonical.id = "tobi-flasher-sk-am62p-lp-2099.1.1".into();
+        let mut alias = canonical.clone();
+        alias.id = "tobi-recovery-sk-am62p-lp-2099.1.1".into();
+        alias.category = Some("Recovery".into());
+        alias.name = "TOBI Recovery".into();
+        alias.description = "Manual recovery installation".into();
+        catalog.images.push(alias.clone());
+
+        let mut app = update_app();
+        app.defer_startup_catalog();
+        app.replace_catalog(catalog);
+        app.activate_selected();
+        assert_eq!(app.screen(), Screen::UpdatePrompt);
+        assert_eq!(
+            app.update_image().unwrap().id,
+            "tobi-flasher-sk-am62p-lp-2099.1.1"
+        );
+        app.skip_update();
+        assert_eq!(
+            app.catalog
+                .images
+                .iter()
+                .filter(|e| e.category_label() == "Recovery")
+                .count(),
+            1
+        );
+        assert!(
+            !app.catalog
+                .images
+                .iter()
+                .any(|e| e.category_label() == "TOBI")
+        );
+        app.image_index = app
+            .catalog
+            .images
+            .iter()
+            .position(|e| e.id == alias.id)
+            .unwrap();
+        assert_eq!(app.selected_image().unwrap().description, alias.description);
+        app.activate_selected();
+        assert_eq!(app.screen(), Screen::TargetSelect);
+        assert!(!app.is_tobi_update());
+        assert!(app.install_rx.is_none());
+        app.next();
+        app.activate_selected();
+        assert_eq!(app.screen(), Screen::Confirm);
+    }
+
+    #[test]
+    fn manual_recovery_uses_the_latest_public_flasher_only_for_a_known_board() {
+        let mut legacy = update_catalog();
+        let mut flasher = legacy.images.last().unwrap().clone();
+        for version in ["2026.10.10", "2026.9.30"] {
+            flasher.id = format!("tobi-flasher-sk-am62p-lp-{version}");
+            flasher.version = version.into();
+            legacy.images.push(flasher.clone());
+        }
+        let mut private = flasher.clone();
+        private.id = "tobi-recovery-lab".into();
+        private.category = Some("Recovery".into());
+        legacy.images.push(private);
+
+        let mut unknown = legacy.clone();
+        prepare_recovery_listing(&mut unknown, None);
+        assert!(
+            !unknown
+                .images
+                .iter()
+                .any(crate::update::is_public_release_record)
+        );
+        prepare_recovery_listing(&mut legacy, Some("sk-am62p-lp"));
+        let ids: Vec<_> = legacy
+            .images
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "image",
+                "tobi-update",
+                "tobi-recovery-lab",
+                "tobi-recovery-sk-am62p-lp-2026.10.10"
+            ]
+        );
+    }
+
+    #[test]
+    fn private_catalog_can_publish_a_board_specific_recovery_alias_on_its_own() {
+        let mut private = update_catalog();
+        let alias = private.images.last_mut().unwrap();
+        alias.id = "tobi-recovery-sk-am62p-lp-2099.1.1".into();
+        alias.category = Some("Recovery".into());
+        alias.name = "Lab rescue image".into();
+        let id = alias.id.clone();
+        let mut unknown = private.clone();
+        prepare_recovery_listing(&mut unknown, None);
+        assert!(!unknown.images.iter().any(|entry| entry.id == id));
+        let mut wrong_board = private.clone();
+        prepare_recovery_listing(&mut wrong_board, Some("sk-am64b"));
+        assert!(!wrong_board.images.iter().any(|entry| entry.id == id));
+
+        let mut app = update_app();
+        app.replace_catalog(private);
+        app.activate_selected();
+        assert_eq!(app.screen(), Screen::ImageSelect);
+        app.image_index = app.catalog.images.iter().position(|e| e.id == id).unwrap();
+        assert_eq!(app.selected_image().unwrap().name, "Lab rescue image");
+        app.activate_selected();
+        assert_eq!(app.screen(), Screen::TargetSelect);
+        assert!(!app.is_tobi_update());
     }
 
     #[test]

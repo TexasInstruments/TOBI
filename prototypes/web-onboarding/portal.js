@@ -35,6 +35,11 @@
       name: "TI Buildroot AM62L", category: "Buildroot", version: "12.01.00.05.03",
       channel: "stable", format: "raw", size: "336 MB", downloadBytes: 335544832, raw: true,
       description: "Buildroot SD-card image from the TI Processor SDK Linux for AM62L."
+    }, {
+      id: "tobi-recovery-tmds62levm-2026.12.3", name: "TOBI Recovery", category: "Recovery", version: "2026.12.3",
+      channel: "stable", format: "img.xz", size: "37.8 MB", downloadBytes: 37762960, writeBytes: 222507008,
+      extractSha256: "f60f777a72d385e706033f830b89f8b11ccc13073376de7b0d80a3486e637afd",
+      description: "Boot this recovery image on TMDS62LEVM to run the TOBI installer."
     }
   ];
 
@@ -275,7 +280,7 @@
       '<p class="note">' + icon("check") + '<span>Connected via <strong id="uplink"></strong> · UTC synchronized</span></p>' +
       '<p class="note">New network address (simulated): <strong>192.168.1.42</strong></p>' +
       '<p id="catalog-board">Images for TMDS62LEVM</p>' +
-      '<p class="note">This preview includes four sample images from the board catalog.</p>' + (ethernetArrival ? "" : backButton("Back to network connection"));
+      '<p class="note">This preview includes sample images from the board catalog.</p>' + (ethernetArrival ? "" : backButton("Back to network connection"));
     workspace.querySelector("#uplink").textContent = uplink;
     workspace.querySelector("#catalog-board").after(window.tobiCatalogList(images, {
       sizeLabel: image => image.size,
@@ -302,7 +307,8 @@
     const image = images[index];
     workspace.innerHTML = '<h2 tabindex="-1">' + image.name + '</h2><p>' + image.description + '</p>' +
       details([["Board", "TMDS62LEVM"], ["Category", image.category], ["Version", image.version],
-        ["Channel", image.channel], ["Format", image.format], ["Download size", image.size]]) +
+        ["Channel", image.channel], ["Format", image.format], ["Download size", image.size],
+        ...(image.writeBytes ? [["Installed size", image.writeBytes.toLocaleString() + " bytes"]] : [])]) +
       '<div class="actions"><button type="button" class="btn" id="choose-target">Choose storage' + icon("arrow") + '</button>' +
       backButton("Back to catalog") + '</div>';
     action("#choose-target", () => showTargets(index));
@@ -370,9 +376,9 @@
       { label: "Open image download", end: 5 },
       { label: (image.raw ? "Stream image to " : "Decompress and stream image to ") + target.medium, end: 65 },
       { label: "Sync storage", end: 75 },
-      // These XZ fixtures have no extracted checksum. Only the raw Buildroot image
-      // is eligible for the installer's post-write SHA-256 comparison.
-      ...(image.raw ? [{ label: "Verify image SHA-256", end: 85 }] : []),
+      ...(image.extractSha256 || image.raw ? [{
+        label: image.extractSha256 ? "Verify extracted image SHA-256" : "Verify image SHA-256", end: 85
+      }] : []),
       ...(target.id === "emmc" ? [{ label: "Prepare eMMC for filesystem boot", end: 100 }] : [])
     ];
     phases[phases.length - 1].end = 100;
@@ -388,7 +394,8 @@
     const statsPanel = workspace.querySelector("#transfer-stats");
     // The offline example runs on an accelerated clock; live jobs use board counters.
     const downloadSpeed = 12 * 1024 * 1024;
-    const expansion = image.raw ? 1 : 3;
+    const writeTotal = image.writeBytes ?? (image.raw ? image.downloadBytes : null);
+    const expansion = writeTotal === null ? 3 : writeTotal / image.downloadBytes;
     function sampleStats() {
       const start = phases[0].end;
       const end = phases[1].end;
@@ -396,7 +403,7 @@
       const sourceBytes = Math.floor(image.downloadBytes * fraction);
       return {
         sourceKind: "download", sourceBytes, sourceTotal: image.downloadBytes,
-        writtenBytes: sourceBytes * expansion, writeTotal: image.raw ? image.downloadBytes : null,
+        writtenBytes: writeTotal === null ? sourceBytes * expansion : Math.floor(fraction * writeTotal), writeTotal,
         transferring: meter.value >= start && meter.value < end,
         sourceBytesPerSecond: downloadSpeed, writeBytesPerSecond: downloadSpeed * expansion,
         elapsedSeconds: Math.floor(Math.min(meter.value, start) / 2 + sourceBytes / downloadSpeed + Math.max(0, meter.value - end) / 2)
